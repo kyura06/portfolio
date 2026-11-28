@@ -223,13 +223,14 @@ function replay(txs, { method = 'avg' } = {}) {
     const key = t.symbol;
     const p = positions[key] || (positions[key] = {
       symbol: key, name: t.name || key, type: t.type || 'stock',
-      currency: t.currency, lots: [], qty: 0, cost: 0
+      currency: t.currency, lots: [], qty: 0, cost: 0, income: 0
     });
     p.name = t.name || p.name;
     p.type = t.type || p.type;
 
     if (t.side === 'dividend') {
       income[t.currency] += toMoney(t.amount);
+      p.income += toMoney(t.amount);
       continue;
     }
 
@@ -321,14 +322,23 @@ function valuate(state, prices, { method = 'avg' } = {}) {
     const price = px ?? null;
     if (price === null) missing.push(p.symbol);
     const value = price === null ? null : Math.round(fromQty(p.qty) * price * MONEY_SCALE);
+    const cost = fromMoney(p.cost);
+    const unrealized = value === null ? null : fromMoney(value - p.cost);
+    const income = fromMoney(p.income);
+    const pct = (x) => (x === null || cost <= 0 ? null : (x / cost) * 100);
     holdings.push({
       symbol: p.symbol, name: p.name, type: p.type, currency: p.currency,
       qty: fromQty(p.qty),
       avgCost: fromMoney(p.cost) / fromQty(p.qty),
-      cost: fromMoney(p.cost),
+      cost,
       price,
       value: value === null ? null : fromMoney(value),
-      unrealized: value === null ? null : fromMoney(value - p.cost)
+      unrealized,
+      income,
+      // نسب على التكلفة الحالية للمركز
+      pnlPct: pct(unrealized),
+      incomePct: pct(income),
+      totalPct: pct(unrealized === null ? null : unrealized + income)
     });
   }
   const totals = { SAR: { value: 0, cost: 0 }, USD: { value: 0, cost: 0 } };
@@ -644,8 +654,7 @@ let historicalPrices = {};
 const HIST_KEY = 'portfolio_hist_v1';
 let histStore = {};
 let histStatus = 'السلسلة التاريخية: جارٍ الجلب...';
-let skippedSnaps = [];   // { KEY: { fetched: 'YYYY-MM-DD', dates: [], closes: [] } }
-const BENCH = 'TASI';  // مؤشر المقارنة
+let skippedSnaps = [];
 
 function loadHist() {
   try { histStore = JSON.parse(localStorage.getItem(HIST_KEY)) || {}; } catch (_) { histStore = {}; }
@@ -653,7 +662,7 @@ function loadHist() {
 function saveHist() { localStorage.setItem(HIST_KEY, JSON.stringify(histStore)); }
 
 async function fetchHistory(key) {
-  const sym = key === BENCH ? '^TASI.SR' : toProviderSymbol(key);
+  const sym = toProviderSymbol(key);
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const r = await fetch(PRICE_WORKER + encodeURIComponent(sym) + '&hist=1', { cache: 'no-store' });
@@ -670,7 +679,7 @@ async function fetchHistory(key) {
 // يجلب السلسلة مرة واحدة في اليوم لكل رمز، ويكمّل الناقص فقط
 async function refreshHistory() {
   const today = new Date().toISOString().slice(0, 10);
-  const keys = [...new Set([...trackedSymbols(), BENCH])];
+  const keys = trackedSymbols();
   const failed = [];
   for (const key of keys) {
     if (histStore[key] && histStore[key].fetched === today) continue;
@@ -710,7 +719,6 @@ function buildHistoricalPrices() {
   while (q < now) {
     const row = {};
     for (const key of Object.keys(histStore)) {
-      if (key === BENCH) continue;
       const v = closeOn(key, q);
       if (v !== null) row[key] = v;
     }
@@ -719,18 +727,6 @@ function buildHistoricalPrices() {
     const next = m + 3 > 12 ? new Date(Date.UTC(y + 1, 2, 28)) : new Date(Date.UTC(y, m + 2, 28));
     q = ENGINE.quarterEnd(next.toISOString().slice(0, 10));
   }
-}
-
-// أداء تاسي من أول صفقة حتى آخر إغلاق، بالنسبة المئوية
-function benchmarkReturn() {
-  if (!state.txs.length || !histStore[BENCH] || histStore[BENCH].closes.length < 2) return null;
-  const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
-  const h = histStore[BENCH];
-  // إن كانت بيانات المؤشر تبدأ بعد أول صفقة، نستخدم أول إغلاق متاح
-  const start = closeOn(BENCH, first) ?? (h.closes.length ? h.closes[0] : null);
-  const end = h.closes[h.closes.length - 1];
-  if (!start || !end) return null;
-  return (end / start - 1) * 100;
 }
 
 function unlockSnapshot(date) {
@@ -947,10 +943,8 @@ function renderSummary(c, v, label) {
   const unreal = c.unrealizedSAR;
   const realized = c.realized.SAR + c.realized.USD * ENGINE.USD_SAR_PEG;
   const income = c.income.SAR + c.income.USD * ENGINE.USD_SAR_PEG;
-  const bench = benchmarkReturn();
   const cards = [
     ['القيمة الحالية', num(v(c.valueSAR)), label],
-    ['تاسي منذ أول صفقة', bench === null ? '—' : signed(bench, 2) + '%', '', bench === null ? '' : cls(bench)],
     ['التكلفة', num(v(c.costSAR)), label],
     ['ربح غير محقق', signed(v(unreal)), label, cls(unreal)],
     ['ربح محقق', signed(v(realized)), label, cls(realized)],
@@ -977,13 +971,14 @@ function renderSummary(c, v, label) {
     ? tt.map(([t, val]) => `<span>${esc(TYPE_LABEL[t] || t)}</span><b>${num(c.valueSAR ? val / c.valueSAR * 100 : 0, 1)}%</b>`).join('')
     : '<p class="empty">لا توزيع بعد</p>';
 }
-const row = (h, v) => `<div class="line"><span><b>${esc(h.symbol)}</b> ${esc(h.name)}</span><span class="${cls(h.unrealized)}">${signed(v(h.unrealized))}</span></div>`;
+const row = (h, v) => `<div class="line"><span><b>${esc(h.symbol)}</b> ${esc(h.name)}</span><span>${h.price === null ? '' : num(h.price) + ' · '}<b class="${cls(h.pnlPct)}">${h.pnlPct === null ? '—' : signed(h.pnlPct, 2) + '%'}</b> · <span class="${cls(h.unrealized)}">${signed(v(h.unrealized))}</span></span></div>`;
 
 const TYPE_LABEL = { stock: 'سهم سعودي', us_stock: 'سهم أمريكي', fund: 'صندوق', sukuk: 'صكوك', crypto: 'عملة رقمية', cash: 'نقد', other: 'أخرى' };
 
 function renderAssets(c, v, label) {
   if (!c.holdings.length) { $('assets').innerHTML = '<tr><td class="empty">لا توجد أصول. أضف عملية شراء من تبويب الصفقات.</td></tr>'; return; }
-  $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>متوسط التكلفة</th><th>السعر</th><th>القيمة (${label})</th><th>الربح (${label})</th><th>الوزن</th></tr>` +
+  const pctCell = p => p === null ? '—' : `<span class="${cls(p)}">${signed(p, 2)}%</span>`;
+  $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>متوسط التكلفة</th><th>السعر</th><th>القيمة (${label})</th><th>الربح (${label})</th><th>الربح %</th><th>التوزيعات %</th><th>الإجمالي %</th><th>الوزن</th></tr>` +
     c.holdings.map(h => `<tr>
       <td><b>${esc(h.symbol)}</b><br><small>${esc(h.name)}</small></td>
       <td>${esc(TYPE_LABEL[h.type] || h.type)}</td>
@@ -992,6 +987,9 @@ function renderAssets(c, v, label) {
       <td>${h.price === null ? '<span class="warn">غير متوفر</span>' : num(h.price)}</td>
       <td>${h.value === null ? '—' : num(v(h.value))}</td>
       <td class="${cls(h.unrealized)}">${h.unrealized === null ? '—' : signed(v(h.unrealized))}</td>
+      <td>${pctCell(h.pnlPct)}</td>
+      <td>${pctCell(h.incomePct)}</td>
+      <td>${pctCell(h.totalPct)}</td>
       <td>${h.weight === null ? '—' : num(h.weight, 1) + '%'}</td>
     </tr>`).join('');
 }
