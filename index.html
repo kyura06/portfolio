@@ -210,6 +210,8 @@ function replay(txs, { method = 'avg' } = {}) {
   const positions = {};
   const realized = { SAR: 0, USD: 0 };
   const income = { SAR: 0, USD: 0 };
+  const bought = { SAR: 0, USD: 0 };     // إجمالي تكلفة المشتريات (شاملة العمولة)
+  const basisSold = { SAR: 0, USD: 0 }; // تكلفة ما تم بيعه
   const cashFlows = { SAR: 0, USD: 0 }; // إيداعات - سحوبات
   const ordered = [...txs].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
 
@@ -257,6 +259,7 @@ function replay(txs, { method = 'avg' } = {}) {
       p.lots.push({ qty, cost: gross + fee });
       p.qty += qty;
       p.cost += gross + fee;
+      bought[t.currency] += gross + fee;
       continue;
     }
 
@@ -268,12 +271,13 @@ function replay(txs, { method = 'avg' } = {}) {
     const proceeds = Math.round(qty * toMoney(t.price) / QTY_SCALE) - fee;
     const basis = method === 'fifo' ? consumeFifo(p, qty) : consumeAvg(p, qty);
     realized[t.currency] += proceeds - basis;
+    basisSold[t.currency] += basis;
     p.qty -= qty;
     p.cost -= basis;
     if (p.qty === 0) { p.lots = []; p.cost = 0; }
   }
 
-  return { positions, realized, income, cashFlows, errors };
+  return { positions, realized, income, bought, basisSold, cashFlows, errors };
 }
 
 // متوسط مرجح: تكلفة الجزء المباع = نسبة من إجمالي التكلفة
@@ -362,6 +366,8 @@ function valuate(state, prices, { method = 'avg' } = {}) {
     unrealizedSAR: valueSAR - costSAR,
     realized: { SAR: fromMoney(r.realized.SAR), USD: fromMoney(r.realized.USD) },
     income: { SAR: fromMoney(r.income.SAR), USD: fromMoney(r.income.USD) },
+    bought: { SAR: fromMoney(r.bought.SAR), USD: fromMoney(r.bought.USD) },
+    basisSold: { SAR: fromMoney(r.basisSold.SAR), USD: fromMoney(r.basisSold.USD) },
     netDeposits: { SAR: fromMoney(r.cashFlows.SAR), USD: fromMoney(r.cashFlows.USD) },
     errors: r.errors
   };
@@ -539,11 +545,12 @@ function loadCachedPrices() {
 // رمز تاسي رقم من 4 أرقام، ويُضاف له .SR للمصدر
 const toProviderSymbol = key => /^\d{4}$/.test(key) ? key + '.SR' : key;
 
+// كل رمز تعامل معه المستخدم (حتى ما بيع)، لأن اللقطات التاريخية تحتاج أسعار المراكز المغلقة أيضاً
 function trackedSymbols() {
-  const held = ENGINE.replay(state.txs, { method })
-    .positions;
-  const fromHoldings = Object.values(held).filter(p => p.qty > 0).map(p => p.symbol);
-  return [...new Set([...fromHoldings, ...state.watchlist])];
+  const traded = state.txs
+    .filter(t => t.symbol && t.side !== 'deposit' && t.side !== 'withdraw')
+    .map(t => t.symbol);
+  return [...new Set([...traded, ...state.watchlist])];
 }
 
 async function fetchOne(key) {
@@ -943,13 +950,22 @@ function renderSummary(c, v, label) {
   const unreal = c.unrealizedSAR;
   const realized = c.realized.SAR + c.realized.USD * ENGINE.USD_SAR_PEG;
   const income = c.income.SAR + c.income.USD * ENGINE.USD_SAR_PEG;
+  const PEG = ENGINE.USD_SAR_PEG;
+  const boughtSAR = c.bought.SAR + c.bought.USD * PEG;
+  const basisSoldSAR = c.basisSold.SAR + c.basisSold.USD * PEG;
+  const pctOf = (a, b) => (b > 0 ? (a / b) * 100 : null);
+  const pctText = p => p === null ? '—' : signed(p, 2) + '%';
+  const unrealPct = pctOf(unreal, c.costSAR);
+  const realPct = pctOf(realized, basisSoldSAR);
+  const incomePct = pctOf(income, boughtSAR);
   const cards = [
     ['القيمة الحالية', num(v(c.valueSAR)), label],
     ['التكلفة', num(v(c.costSAR)), label],
-    ['ربح غير محقق', signed(v(unreal)), label, cls(unreal)],
-    ['ربح محقق', signed(v(realized)), label, cls(realized)],
-    ['توزيعات مستلمة', num(v(income)), label],
-    ['صافي الإيداعات', num(v(c.netDeposits.SAR + c.netDeposits.USD * ENGINE.USD_SAR_PEG)), label],
+    ['ربح غير محقق', signed(v(unreal)), `${pctText(unrealPct)} من التكلفة الحالية`, cls(unreal)],
+    ['ربح محقق', signed(v(realized)), `${pctText(realPct)} من تكلفة ما بِيع`, cls(realized)],
+    ['توزيعات مستلمة', num(v(income)), `${pctText(incomePct)} من إجمالي المشتريات`],
+    ['إجمالي الربح', signed(v(unreal + realized + income)), `${pctText(pctOf(unreal + realized + income, boughtSAR))} من إجمالي المشتريات`, cls(unreal + realized + income)],
+    ['صافي الإيداعات', num(v(c.netDeposits.SAR + c.netDeposits.USD * PEG)), label],
   ];
   $('cards').innerHTML = cards.map(([t, val, u, k]) =>
     `<div class="card"><small>${t}</small><b class="${k || ''}">${val}</b><em>${u}</em></div>`).join('');
@@ -978,18 +994,17 @@ const TYPE_LABEL = { stock: 'سهم سعودي', us_stock: 'سهم أمريكي'
 function renderAssets(c, v, label) {
   if (!c.holdings.length) { $('assets').innerHTML = '<tr><td class="empty">لا توجد أصول. أضف عملية شراء من تبويب الصفقات.</td></tr>'; return; }
   const pctCell = p => p === null ? '—' : `<span class="${cls(p)}">${signed(p, 2)}%</span>`;
-  $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>متوسط التكلفة</th><th>السعر</th><th>القيمة (${label})</th><th>الربح (${label})</th><th>الربح %</th><th>التوزيعات %</th><th>الإجمالي %</th><th>الوزن</th></tr>` +
+  $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>نسبة الربح</th><th>نسبة التوزيعات</th><th>الإجمالي</th><th>إجمالي التكلفة (${label})</th><th>متوسط التكلفة للسهم</th><th>القيمة الحالية (${label})</th><th>الوزن في المحفظة</th></tr>` +
     c.holdings.map(h => `<tr>
-      <td><b>${esc(h.symbol)}</b><br><small>${esc(h.name)}</small></td>
+      <td><b>${esc(h.name)}</b><br><small>${esc(h.symbol)}</small></td>
       <td>${esc(TYPE_LABEL[h.type] || h.type)}</td>
-      <td>${num(h.qty, 4)}</td>
-      <td>${num(h.avgCost)}</td>
-      <td>${h.price === null ? '<span class="warn">غير متوفر</span>' : num(h.price)}</td>
-      <td>${h.value === null ? '—' : num(v(h.value))}</td>
-      <td class="${cls(h.unrealized)}">${h.unrealized === null ? '—' : signed(v(h.unrealized))}</td>
+      <td>${num(h.qty, 0)}</td>
       <td>${pctCell(h.pnlPct)}</td>
       <td>${pctCell(h.incomePct)}</td>
       <td>${pctCell(h.totalPct)}</td>
+      <td>${num(v(h.cost))}</td>
+      <td>${num(h.avgCost)}</td>
+      <td>${h.value === null ? '—' : num(v(h.value))}</td>
       <td>${h.weight === null ? '—' : num(h.weight, 1) + '%'}</td>
     </tr>`).join('');
 }
