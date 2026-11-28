@@ -1,0 +1,8 @@
+{
+  "symbols": [
+    { "key": "2222", "yahoo": "2222.SR", "name": "أرامكو", "type": "stock" },
+    { "key": "1120", "yahoo": "1120.SR", "name": "الراجحي", "type": "stock" },
+    { "key": "2010", "yahoo": "2010.SR", "name": "سابك", "type": "stock" },
+    { "key": "AAPL", "yahoo": "AAPL", "name": "Apple", "type": "us_stock" }
+  ]
+}

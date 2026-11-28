@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>متتبع المحفظة</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0B1120;--card:#131C2E;--line:#1F2A3D;--txt:#E6EDF5;--mute:#8A97AB;
+  --pos:#2DD4A0;--neg:#F0616D;--acc:#4F8CFF;--warn:#F5B54A;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;font-size:14px}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0;font-weight:600}
+nav{display:flex;gap:6px;flex-wrap:wrap;padding:10px 18px}
+main{padding:0 18px 40px;max-width:1200px;margin:auto}
+.tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.status{color:var(--mute);font-size:12px;padding:0 18px 8px}
+.warn{color:var(--warn)}
+.pos{color:var(--pos)} .neg{color:var(--neg)}
+button,select,input{font:inherit}
+button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 12px;cursor:pointer;font-size:13px}
+button.ghost{background:var(--line);color:var(--txt)}
+button.red{background:var(--neg)}
+button.active{background:var(--txt);color:var(--bg)}
+select,input{background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px;width:100%}
+.card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0}
+.cards .card{margin:0}
+.card small{color:var(--mute)}
+.card b{display:block;font-size:22px;margin-top:6px;font-family:"IBM Plex Mono",monospace;font-weight:500;direction:ltr;text-align:right}
+.card em{color:var(--mute);font-style:normal;font-size:12px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:760px){.grid2{grid-template-columns:1fr}}
+h3{margin:0 0 10px;font-size:15px;font-weight:600}
+.line{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)}
+.alloc{display:grid;grid-template-columns:1fr auto;gap:6px 12px}
+.alloc b{font-family:"IBM Plex Mono",monospace;font-weight:500;direction:ltr}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{color:var(--mute);font-weight:500}
+td{font-family:"IBM Plex Mono",monospace;direction:ltr}
+td:first-child,td:nth-child(2){font-family:inherit}
+.empty{color:var(--mute);text-align:center;padding:20px;font-family:inherit}
+.head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.targets{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:10px}
+.targets label,.addnote{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-size:12px}
+.note{border-top:1px solid var(--line);padding:8px 0}
+.tag{background:var(--line);color:var(--txt);border-radius:6px;padding:1px 6px;margin-inline-start:4px;font-size:11px}
+.addnote{flex-direction:row;flex-wrap:wrap;align-items:end;margin-top:8px}
+.addnote input{flex:1;min-width:160px}
+form.tx{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;align-items:end}
+form.tx label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-size:12px}
+.wrap{overflow-x:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>متتبع المحفظة</h1>
+  <div class="tools">
+    <select id="meth" title="طريقة احتساب التكلفة">
+      <option value="avg">متوسط مرجح</option>
+      <option value="fifo">FIFO</option>
+    </select>
+    <button class="ghost" id="cur">عرض بالدولار</button>
+    <button class="ghost" id="rep">تصدير تقرير</button>
+    <button class="ghost" id="exp">تصدير نسخة</button>
+    <button class="ghost" onclick="$('file').click()">استيراد</button>
+    <input type="file" id="file" accept=".json" hidden>
+  </div>
+</header>
+<div class="status" id="status"></div>
+<nav>
+  <button data-view="summary">الملخص</button>
+  <button data-view="assets">الأصول</button>
+  <button data-view="txs">الصفقات</button>
+  <button data-view="snaps">اللقطات</button>
+  <button data-view="analysis">التحليل والملاحظات</button>
+</nav>
+<div class="status" id="errs"></div>
+
+<main>
+  <section data-sec="summary">
+    <div class="cards" id="cards"></div>
+    <div id="summary-missing"></div>
+    <div class="grid2">
+      <div class="card"><h3>أعلى الأرباح غير المحققة</h3><div id="best"></div></div>
+      <div class="card"><h3>أعلى الخسائر غير المحققة</h3><div id="worst"></div></div>
+    </div>
+    <div class="card"><h3>التوزيع حسب النوع</h3><div class="alloc" id="alloc"></div></div>
+  </section>
+
+  <section data-sec="assets" hidden>
+    <div class="card wrap"><table id="assets"></table></div>
+  </section>
+
+  <section data-sec="txs" hidden>
+    <div class="card">
+      <h3>إضافة عملية</h3>
+      <form class="tx" id="txform">
+        <label>النوع
+          <select name="side">
+            <option value="buy">شراء</option>
+            <option value="sell">بيع</option>
+            <option value="dividend">توزيع نقدي</option>
+            <option value="deposit">إيداع</option>
+            <option value="withdraw">سحب</option>
+            <option value="split">تجزئة</option>
+            <option value="bonus">أسهم منحة</option>
+          </select>
+        </label>
+        <label>التاريخ <input name="date" type="date" id="f_date" required></label>
+        <label>الرمز <input name="symbol" placeholder="2222"></label>
+        <label>الاسم <input name="name" placeholder="اختياري"></label>
+        <label>التصنيف
+          <select name="type">
+            <option value="stock">سهم سعودي</option>
+            <option value="us_stock">سهم أمريكي</option>
+            <option value="fund">صندوق</option>
+            <option value="sukuk">صكوك</option>
+            <option value="crypto">عملة رقمية</option>
+            <option value="other">أخرى</option>
+          </select>
+        </label>
+        <label>العملة
+          <select name="currency"><option value="SAR">ريال</option><option value="USD">دولار</option></select>
+        </label>
+        <label>الكمية <input name="qty" type="number" step="any" min="0"></label>
+        <label>السعر / المبلغ <input name="price" type="number" step="any" min="0"></label>
+        <label>العمولة <input name="fee" type="number" step="any" min="0" value="0"></label>
+        <button type="submit">إضافة</button>
+      </form>
+    </div>
+    <div class="card wrap"><table id="txs"></table></div>
+  </section>
+
+  <section data-sec="analysis" hidden>
+    <div class="card">
+      <h3>قائمة المتابعة</h3>
+      <form id="wadd" class="tx"><label>الرمز <input name="sym" placeholder="1120"></label><button type="submit">إضافة للمتابعة</button></form>
+    </div>
+    <div id="analysis"></div>
+  </section>
+
+  <section data-sec="snaps" hidden>
+    <div class="card wrap"><table id="snaps"></table></div>
+  </section>
+</main>
+
+<script>
+/*
+ * محرك الحسابات - دوال نقية بلا أي تعامل مع الصفحة أو التخزين.
+ * كل الأرقام داخلياً بالهللة/السنت (أعداد صحيحة) لتجنب أخطاء الفاصلة العائمة.
+ * الكميات تُخزَّن بمقياس 1e6 (ستة منازل عشرية).
+ */
+
+const QTY_SCALE = 1e6;
+const MONEY_SCALE = 100; // سنتان عشريتان لكل عملة
+const USD_SAR_PEG = 3.75; // الريال مرتبط بالدولار
+
+const toQty = n => Math.round(n * QTY_SCALE);
+const toMoney = n => Math.round(n * MONEY_SCALE);
+const fromQty = q => q / QTY_SCALE;
+const fromMoney = m => m / MONEY_SCALE;
+
+const SIDES = ['buy', 'sell', 'dividend', 'deposit', 'withdraw', 'split', 'bonus'];
+const CURRENCIES = ['SAR', 'USD'];
+
+/* ---------- التحقق من الإدخال ---------- */
+
+// يتحقق من الصيغة ومن أن التاريخ موجود فعلاً في التقويم
+function isRealDate(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+function validateTx(t) {
+  const errs = [];
+  if (!SIDES.includes(t.side)) errs.push('نوع العملية غير معروف');
+  if (!isRealDate(t.date)) errs.push('التاريخ غير صالح');
+  if (!CURRENCIES.includes(t.currency)) errs.push('العملة غير مدعومة');
+  if (['buy', 'sell', 'dividend', 'deposit', 'withdraw'].includes(t.side) && !t.symbol && t.side !== 'deposit' && t.side !== 'withdraw')
+    errs.push('الرمز مطلوب');
+  if (t.side === 'buy' || t.side === 'sell') {
+    if (!(t.qty > 0)) errs.push('الكمية يجب أن تكون أكبر من صفر');
+    if (!(t.price >= 0)) errs.push('السعر غير صالح');
+  }
+  if (t.side === 'dividend' && !(t.amount >= 0)) errs.push('مبلغ التوزيع غير صالح');
+  if ((t.side === 'deposit' || t.side === 'withdraw') && !(t.amount > 0)) errs.push('المبلغ غير صالح');
+  if (t.fee !== undefined && !(t.fee >= 0)) errs.push('العمولة غير صالحة');
+  if (t.side === 'split' && !(t.ratio > 0)) errs.push('نسبة التجزئة غير صالحة');
+  if (t.side === 'bonus' && !(t.ratio > 0)) errs.push('نسبة أسهم المنحة غير صالحة');
+  return errs;
+}
+
+/* ---------- إعادة بناء المحفظة من السجل ---------- */
+
+/**
+ * يعيد بناء المحفظة كاملة من العمليات.
+ * method: 'avg' (متوسط مرجح) أو 'fifo'.
+ * يعيد: positions (لكل رمز), realized (لكل عملة), income, cashFlows, errors
+ */
+function replay(txs, { method = 'avg' } = {}) {
+  const errors = [];
+  const positions = {};
+  const realized = { SAR: 0, USD: 0 };
+  const income = { SAR: 0, USD: 0 };
+  const cashFlows = { SAR: 0, USD: 0 }; // إيداعات - سحوبات
+  const ordered = [...txs].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+
+  for (const t of ordered) {
+    const verr = validateTx(t);
+    if (verr.length) { errors.push({ id: t.id, msg: verr[0] }); continue; }
+
+    if (t.side === 'deposit') { cashFlows[t.currency] += toMoney(t.amount); continue; }
+    if (t.side === 'withdraw') { cashFlows[t.currency] -= toMoney(t.amount); continue; }
+
+    const key = t.symbol;
+    const p = positions[key] || (positions[key] = {
+      symbol: key, name: t.name || key, type: t.type || 'stock',
+      currency: t.currency, lots: [], qty: 0, cost: 0
+    });
+    p.name = t.name || p.name;
+    p.type = t.type || p.type;
+
+    if (t.side === 'dividend') {
+      income[t.currency] += toMoney(t.amount);
+      continue;
+    }
+
+    if (t.side === 'split') {
+      // تجزئة: الكمية × النسبة، والتكلفة تبقى كما هي
+      p.lots = p.lots.map(l => ({ qty: Math.round(l.qty * t.ratio), cost: l.cost }));
+      p.qty = p.lots.reduce((s, l) => s + l.qty, 0);
+      continue;
+    }
+
+    if (t.side === 'bonus') {
+      // أسهم منحة: كمية إضافية بلا تكلفة، فيتوزع الأصل القديم على كمية أكبر
+      const extra = Math.round(p.qty * t.ratio);
+      if (extra > 0) p.lots.push({ qty: extra, cost: 0 });
+      p.qty += extra;
+      continue;
+    }
+
+    const qty = toQty(t.qty);
+    const fee = toMoney(t.fee || 0);
+
+    if (t.side === 'buy') {
+      const gross = Math.round(qty * toMoney(t.price) / QTY_SCALE);
+      p.lots.push({ qty, cost: gross + fee });
+      p.qty += qty;
+      p.cost += gross + fee;
+      continue;
+    }
+
+    // بيع
+    if (qty > p.qty) {
+      errors.push({ id: t.id, msg: `لا يمكن بيع ${t.qty} من ${key}، المتاح ${fromQty(p.qty)}` });
+      continue;
+    }
+    const proceeds = Math.round(qty * toMoney(t.price) / QTY_SCALE) - fee;
+    const basis = method === 'fifo' ? consumeFifo(p, qty) : consumeAvg(p, qty);
+    realized[t.currency] += proceeds - basis;
+    p.qty -= qty;
+    p.cost -= basis;
+    if (p.qty === 0) { p.lots = []; p.cost = 0; }
+  }
+
+  return { positions, realized, income, cashFlows, errors };
+}
+
+// متوسط مرجح: تكلفة الجزء المباع = نسبة من إجمالي التكلفة
+function consumeAvg(p, qty) {
+  if (p.qty === 0) return 0;
+  const basis = Math.round(p.cost * qty / p.qty);
+  // تحديث اللوتات بنسبة الكمية المتبقية لتبقى متناسقة
+  const ratio = (p.qty - qty) / p.qty;
+  p.lots = p.lots.map(l => ({ qty: Math.round(l.qty * ratio), cost: Math.round(l.cost * ratio) }));
+  return basis;
+}
+
+// FIFO: البيع يستهلك أقدم اللوتات أولاً
+function consumeFifo(p, qty) {
+  let left = qty, basis = 0;
+  const next = [];
+  for (const l of p.lots) {
+    if (left === 0) { next.push(l); continue; }
+    if (l.qty <= left) {
+      basis += l.cost;
+      left -= l.qty;
+    } else {
+      const part = Math.round(l.cost * left / l.qty);
+      basis += part;
+      next.push({ qty: l.qty - left, cost: l.cost - part });
+      left = 0;
+    }
+  }
+  p.lots = next;
+  return basis;
+}
+
+/* ---------- الحسابات المعروضة ---------- */
+
+/**
+ * يحسب القيم الحالية. prices: { SYMBOL: number } بسعر العملة الأصلية.
+ * يعيد كل شيء بالريال والدولار معاً عبر سعر الربط.
+ */
+function valuate(state, prices, { method = 'avg' } = {}) {
+  const r = replay(state.txs, { method });
+  const holdings = [];
+  const missing = [];
+  for (const p of Object.values(r.positions)) {
+    if (p.qty === 0) continue;
+    const px = prices[p.symbol];
+    const price = px ?? null;
+    if (price === null) missing.push(p.symbol);
+    const value = price === null ? null : Math.round(fromQty(p.qty) * price * MONEY_SCALE);
+    holdings.push({
+      symbol: p.symbol, name: p.name, type: p.type, currency: p.currency,
+      qty: fromQty(p.qty),
+      avgCost: fromMoney(p.cost) / fromQty(p.qty),
+      cost: fromMoney(p.cost),
+      price,
+      value: value === null ? null : fromMoney(value),
+      unrealized: value === null ? null : fromMoney(value - p.cost)
+    });
+  }
+  const totals = { SAR: { value: 0, cost: 0 }, USD: { value: 0, cost: 0 } };
+  for (const h of holdings) {
+    if (h.value === null) continue;
+    totals[h.currency].value += h.value;
+    totals[h.currency].cost += h.cost;
+  }
+  const valueSAR = totals.SAR.value + totals.USD.value * USD_SAR_PEG;
+  const costSAR = totals.SAR.cost + totals.USD.cost * USD_SAR_PEG;
+  const weightsDenom = valueSAR || 1;
+  holdings.forEach(h => {
+    h.weight = h.value === null ? null : (h.value * (h.currency === 'USD' ? USD_SAR_PEG : 1)) / weightsDenom * 100;
+  });
+  holdings.sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+  return {
+    holdings,
+    missing,
+    valueSAR,
+    costSAR,
+    unrealizedSAR: valueSAR - costSAR,
+    realized: { SAR: fromMoney(r.realized.SAR), USD: fromMoney(r.realized.USD) },
+    income: { SAR: fromMoney(r.income.SAR), USD: fromMoney(r.income.USD) },
+    netDeposits: { SAR: fromMoney(r.cashFlows.SAR), USD: fromMoney(r.cashFlows.USD) },
+    errors: r.errors
+  };
+}
+
+/* ---------- اللقطات الربعية والسنوية ---------- */
+
+// نهاية الربع للتاريخ: 03-31 / 06-30 / 09-30 / 12-31
+function quarterEnd(dateStr) {
+  const [y, m] = dateStr.split('-').map(Number);
+  const q = Math.floor((m - 1) / 3);
+  const endMonth = (q + 1) * 3;
+  const last = new Date(Date.UTC(y, endMonth, 0)).getUTCDate();
+  return `${y}-${String(endMonth).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+}
+
+/**
+ * يحسب لقطة في تاريخ معين باستخدام العمليات حتى ذلك التاريخ فقط،
+ * وأسعار ذلك التاريخ من historicalPrices[date][symbol].
+ */
+function snapshotAt(txs, date, historicalPrices, opts) {
+  const upTo = txs.filter(t => t.date <= date);
+  const prices = historicalPrices[date] || {};
+  const v = valuate({ txs: upTo }, prices, opts);
+  return {
+    date,
+    valueSAR: v.valueSAR,
+    costSAR: v.costSAR,
+    unrealizedSAR: v.unrealizedSAR,
+    realizedSAR: v.realized.SAR + v.realized.USD * USD_SAR_PEG,
+    incomeSAR: v.income.SAR + v.income.USD * USD_SAR_PEG,
+    missing: v.missing,
+    allocation: v.holdings.filter(h => h.value !== null).map(h => ({ symbol: h.symbol, type: h.type, weight: h.weight })),
+    locked: false
+  };
+}
+
+/* ---------- الأداء بين فترتين ---------- */
+
+function comparePeriods(a, b) {
+  const pct = (x, y) => (x ? ((y - x) / x) * 100 : null);
+  return {
+    from: a.date,
+    to: b.date,
+    valueChange: b.valueSAR - a.valueSAR,
+    valueChangePct: pct(a.valueSAR, b.valueSAR),
+    realizedChange: b.realizedSAR - a.realizedSAR,
+    incomeChange: b.incomeSAR - a.incomeSAR
+  };
+}
+
+
+/* ---------- المستهدفات والتقرير ---------- */
+
+// نسبة المسافة بين السعر الحالي والمستهدف (موجبة = السعر فوق المستهدف)
+function distanceToTarget(price, target) {
+  if (price === null || price === undefined || !(target > 0)) return null;
+  return ((price - target) / target) * 100;
+}
+
+// حالة المستهدف: هل وصل السعر إلى البيع أو وقف الخسارة أو الشراء
+function targetStatus(price, targets = {}) {
+  if (price === null || price === undefined) return { state: 'no-price' };
+  if (targets.stop > 0 && price <= targets.stop) return { state: 'stop-hit' };
+  if (targets.sell > 0 && price >= targets.sell) return { state: 'sell-hit' };
+  if (targets.buy > 0 && price <= targets.buy) return { state: 'buy-zone' };
+  return { state: 'inside' };
+}
+
+// يبني تقريراً نصياً (Markdown) يلخص المحفظة والمستهدفات والملاحظات
+function buildReport(state, valuation, meta = {}) {
+  const lines = [];
+  const money = n => (n === null || n === undefined) ? '—' : Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  lines.push(`# تقرير المحفظة`);
+  lines.push('');
+  lines.push(`- تاريخ التقرير: ${meta.date || '—'}`);
+  lines.push(`- آخر تحديث للأسعار: ${meta.pricesAsOf || 'غير متوفر'}`);
+  lines.push(`- القيمة الإجمالية: ${money(valuation.valueSAR)} ريال`);
+  lines.push(`- التكلفة: ${money(valuation.costSAR)} ريال`);
+  lines.push(`- الربح غير المحقق: ${money(valuation.unrealizedSAR)} ريال`);
+  lines.push('');
+  lines.push('## الأصول');
+  lines.push('');
+  lines.push('| الرمز | الكمية | متوسط التكلفة | السعر | الربح | الوزن | المستهدف |');
+  lines.push('|---|---|---|---|---|---|---|');
+  for (const h of valuation.holdings) {
+    const t = (state.targets || {})[h.symbol] || {};
+    const st = targetStatus(h.price, t);
+    const tgt = [t.buy && `شراء ${money(t.buy)}`, t.sell && `بيع ${money(t.sell)}`, t.stop && `وقف ${money(t.stop)}`]
+      .filter(Boolean).join('، ') || '—';
+    lines.push(`| ${h.symbol} | ${h.qty} | ${money(h.avgCost)} | ${money(h.price)} | ${money(h.unrealized)} | ${h.weight === null ? '—' : h.weight.toFixed(1) + '%'} | ${tgt}${st.state === 'sell-hit' ? ' (وصل البيع)' : st.state === 'stop-hit' ? ' (وصل وقف الخسارة)' : ''} |`);
+  }
+  lines.push('');
+  lines.push('## قائمة المتابعة');
+  lines.push('');
+  const watch = state.watchlist || [];
+  lines.push(watch.length ? watch.map(s => `- ${s}`).join('\n') : '- لا توجد');
+  lines.push('');
+  lines.push('## الملاحظات');
+  lines.push('');
+  const notes = state.notes || {};
+  const symbols = Object.keys(notes).sort();
+  if (!symbols.length) lines.push('- لا توجد ملاحظات');
+  for (const s of symbols) {
+    const entry = notes[s];
+    lines.push(`### ${s} (${entry.status || 'متابعة'})`);
+    for (const n of (entry.items || []).slice().sort((a, b) => a.date.localeCompare(b.date))) {
+      const tags = (n.tags || []).length ? ` [${n.tags.join('، ')}]` : '';
+      lines.push(`- ${n.date}${tags}: ${n.text}`);
+    }
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+var ENGINE = {
+  distanceToTarget, targetStatus, buildReport,
+  QTY_SCALE, MONEY_SCALE, USD_SAR_PEG,
+  validateTx, replay, valuate, quarterEnd, snapshotAt, comparePeriods,
+  toQty, toMoney, fromQty, fromMoney
+};
+
+</script>
+<script>
+/* ===== واجهة التطبيق: تعتمد على محرك engine (مُدرَج أعلاه في الملف النهائي) ===== */
+
+const STORE_KEY = 'portfolio_v2';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = (n, d = 2) => (n === null || n === undefined || Number.isNaN(n)) ? '—' :
+  Number(n).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const signed = (n, d = 2) => n === null || n === undefined ? '—' : (n >= 0 ? '+' : '−') + num(Math.abs(n), d);
+const cls = n => n === null || n === undefined ? '' : (n >= 0 ? 'pos' : 'neg');
+const today = () => {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 10);
+};
+
+/* ----- الحالة ----- */
+let state = load();
+let prices = {};          // يُملأ من prices.json عند توفره
+let pricesAsOf = null;
+let view = 'summary';
+let currency = 'SAR';    // SAR | USD
+let method = 'avg';      // avg | fifo
+
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (d && Array.isArray(d.txs)) return {
+      txs: d.txs, snapshots: d.snapshots || [],
+      targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {}
+    };
+  } catch (_) { /* بيانات تالفة: نبدأ من جديد دون انهيار */ }
+  return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {} };
+}
+function save() {
+  localStorage.setItem(STORE_KEY, JSON.stringify(state));
+}
+
+/* ----- الأسعار: من ملف prices.json الذي يحدّثه السكربت تلقائياً ----- */
+async function loadPrices() {
+  try {
+    const r = await fetch('prices.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    prices = d.prices || {};
+    pricesAsOf = d.asOf || null;
+  } catch (_) {
+    pricesAsOf = null;
+  }
+  render();
+}
+
+/* ----- العرض بالعملة المختارة ----- */
+const toView = (sarAmount) => currency === 'USD' ? sarAmount / E_USD_SAR : sarAmount;
+const E_USD_SAR = 3.75;
+
+function current() {
+  return valuateState(state.txs);
+}
+function valuateState(txs) {
+  return ENGINE.valuate({ txs }, prices, { method });
+}
+
+/* ----- تسجيل الصفقات ----- */
+function addTx(t) {
+  const errs = ENGINE.validateTx(t);
+  if (errs.length) return errs[0];
+  const check = ENGINE.replay([...state.txs, t], { method });
+  if (check.errors.length) return check.errors[0].msg;
+  state.txs.push(t);
+  save();
+  render();
+  return null;
+}
+function deleteTx(id) {
+  if (!confirm('حذف هذه العملية؟ سيُعاد حساب المحفظة كلها.')) return;
+  const next = state.txs.filter(t => t.id !== id);
+  const check = ENGINE.replay(next, { method });
+  if (check.errors.length) {
+    alert('لا يمكن الحذف: ستؤدي إلى بيع أكثر من الرصيد في "' + check.errors[0].msg + '"');
+    return;
+  }
+  state.txs = next;
+  save();
+  render();
+}
+
+/* ----- اللقطات الربعية والسنوية ----- */
+function ensureSnapshots() {
+  // لقطة لكل ربع انتهى وله صفقات، بسعر تاريخي إن وُجد، وإلا تُعلَّم بغياب السعر
+  if (!state.txs.length) return;
+  const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
+  const now = today();
+  let q = ENGINE.quarterEnd(first);
+  while (q < now) {
+    // لا تُنشأ لقطة دون أسعار تاريخية لذلك الربع، حتى لا تظهر قيمة صفرية مضللة
+    if (!state.snapshots.some(s => s.date === q) && historicalPrices[q]) {
+      const snap = ENGINE.snapshotAt(state.txs, q, historicalPrices, { method });
+      state.snapshots.push({ ...snap, kind: q.endsWith('-12-31') ? 'annual' : 'quarterly', locked: q.slice(0, 4) < now.slice(0, 4) });
+    }
+    const [y, m] = q.split('-').map(Number);
+    const next = m + 3 > 12 ? new Date(Date.UTC(y + 1, 2, 28)) : new Date(Date.UTC(y, m + 2, 28));
+    q = ENGINE.quarterEnd(next.toISOString().slice(0, 10));
+  }
+  state.snapshots.sort((a, b) => a.date.localeCompare(b.date));
+  save();
+}
+// الأسعار التاريخية تأتي من prices-history.json لاحقاً، وهنا فارغة
+let historicalPrices = {};
+
+function unlockSnapshot(date) {
+  const s = state.snapshots.find(x => x.date === date);
+  if (!s) return;
+  if (!s.locked) { s.locked = true; save(); render(); return; }
+  if (!confirm('هذه اللقطة مقفلة. هل تريد فتحها لإعادة حسابها؟')) return;
+  s.locked = false;
+  save();
+  render();
+}
+
+
+/* ----- التحليل والملاحظات ----- */
+function setTarget(sym, field, value) {
+  const v = +value;
+  state.targets[sym] = state.targets[sym] || {};
+  if (value === '' || !(v > 0)) delete state.targets[sym][field];
+  else state.targets[sym][field] = v;
+  save(); render();
+}
+function addWatch(sym) {
+  sym = (sym || '').trim().toUpperCase();
+  if (!sym || state.watchlist.includes(sym)) return;
+  state.watchlist.push(sym);
+  save(); render();
+}
+function removeWatch(sym) {
+  state.watchlist = state.watchlist.filter(s => s !== sym);
+  save(); render();
+}
+function addNote(sym, text, tags) {
+  text = (text || '').trim();
+  if (!sym || !text) return;
+  const entry = state.notes[sym] || (state.notes[sym] = { status: 'متابعة', items: [] });
+  entry.items.push({
+    id: Date.now(), date: today(), text,
+    tags: (tags || '').split(/[,،]/).map(s => s.trim()).filter(Boolean)
+  });
+  save(); render();
+}
+function editNote(sym, id) {
+  const entry = state.notes[sym];
+  const n = entry && entry.items.find(x => x.id === id);
+  if (!n) return;
+  const text = prompt('تعديل الملاحظة:', n.text);
+  if (text === null) return;
+  if (!text.trim()) { alert('الملاحظة لا يمكن أن تكون فارغة'); return; }
+  n.text = text.trim();
+  save(); render();
+}
+function deleteNote(sym, id) {
+  if (!confirm('حذف هذه الملاحظة؟')) return;
+  const entry = state.notes[sym];
+  if (!entry) return;
+  entry.items = entry.items.filter(x => x.id !== id);
+  if (!entry.items.length) delete state.notes[sym];
+  save(); render();
+}
+function setStatus(sym, status) {
+  if (!state.notes[sym]) state.notes[sym] = { status, items: [] };
+  state.notes[sym].status = status;
+  save(); render();
+}
+function exportReport() {
+  const md = ENGINE.buildReport(state, current(), { date: today(), pricesAsOf });
+  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `report-${today()}.md`;
+  a.click();
+}
+
+function renderAnalysis(c, v, label) {
+  const syms = new Set([...c.holdings.map(h => h.symbol), ...state.watchlist, ...Object.keys(state.notes)]);
+  if (!syms.size) {
+    $('analysis').innerHTML = '<p class="empty">لا توجد أصول أو متابعة بعد.</p>';
+    return;
+  }
+  const byHold = Object.fromEntries(c.holdings.map(h => [h.symbol, h]));
+  const STATUS = ['متابعة', 'محتفظ', 'للبيع', 'مستبعد'];
+  const blocks = [...syms].sort().map(sym => {
+    const h = byHold[sym];
+    const price = h ? h.price : (prices[sym] ?? null);
+    const t = state.targets[sym] || {};
+    const st = ENGINE.targetStatus(price, t);
+    const badge = { 'sell-hit': '<span class="pos">وصل الهدف</span>', 'stop-hit': '<span class="neg">وصل وقف الخسارة</span>', 'buy-zone': '<span class="warn">منطقة الشراء</span>' }[st.state] || '';
+    const entry = state.notes[sym] || { status: 'متابعة', items: [] };
+    const notes = entry.items.slice().sort((a, b) => b.date.localeCompare(a.date)).map(n => `
+      <div class="note">
+        <div><small>${esc(n.date)}</small> ${n.tags.map(tg => `<span class="tag">${esc(tg)}</span>`).join('')}</div>
+        <div>${esc(n.text)}</div>
+        <div class="tools">
+          <button class="ghost" onclick="editNote('${sym}', ${n.id})">تعديل</button>
+          <button class="red" onclick="deleteNote('${sym}', ${n.id})">حذف</button>
+        </div>
+      </div>`).join('') || '<small class="empty">لا توجد ملاحظات</small>';
+    return `<div class="card">
+      <div class="head">
+        <div><b>${esc(sym)}</b> ${h ? esc(h.name) : ''} ${badge}</div>
+        <div>${price === null ? '<span class="warn">السعر غير متوفر</span>' : 'السعر <b>' + num(price) + '</b>'}</div>
+        <select onchange="setStatus('${sym}', this.value)">
+          ${STATUS.map(s => `<option ${s === entry.status ? 'selected' : ''}>${s}</option>`).join('')}
+        </select>
+        ${h ? '' : `<button class="red" onclick="removeWatch('${sym}')">إزالة من المتابعة</button>`}
+      </div>
+      <div class="targets">
+        ${['buy', 'sell', 'stop'].map(f => `<label>${{ buy: 'شراء مستهدف', sell: 'بيع مستهدف', stop: 'وقف خسارة' }[f]}
+          <input type="number" step="any" min="0" value="${t[f] ?? ''}" onchange="setTarget('${sym}', '${f}', this.value)">
+          <small>${price !== null && t[f] ? 'المسافة ' + signed(ENGINE.distanceToTarget(price, t[f]), 1) + '%' : ''}</small>
+        </label>`).join('')}
+      </div>
+      <div class="notes">${notes}</div>
+      <form class="addnote" onsubmit="event.preventDefault(); addNote('${sym}', this.text.value, this.tags.value); this.reset();">
+        <input name="text" placeholder="ملاحظة جديدة" required>
+        <input name="tags" placeholder="وسوم مفصولة بفاصلة مثل: نمو، توزيعات">
+        <button type="submit">إضافة</button>
+      </form>
+    </div>`;
+  });
+  $('analysis').innerHTML = blocks.join('');
+}
+
+/* ----- الأحداث ----- */
+function bind() {
+  document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; render(); });
+  $('cur').onclick = () => { currency = currency === 'SAR' ? 'USD' : 'SAR'; render(); };
+  $('meth').onchange = e => { method = e.target.value; render(); };
+  $('txform').onsubmit = e => {
+    e.preventDefault();
+    const f = e.target;
+    const side = f.side.value;
+    const t = {
+      id: Date.now(),
+      date: f.date.value,
+      side,
+      symbol: f.symbol.value.trim().toUpperCase(),
+      name: f.name.value.trim(),
+      type: f.type.value,
+      currency: f.currency.value,
+      qty: +f.qty.value,
+      price: +f.price.value,
+      fee: +f.fee.value || 0,
+    };
+    // حقل "السعر / المبلغ" يُفسَّر حسب النوع، والحقل "الكمية" يحمل النسبة في التجزئة والمنحة
+    if (side === 'dividend' || side === 'deposit' || side === 'withdraw') {
+      t.amount = +f.price.value;
+      delete t.price; delete t.qty;
+    }
+    if (side === 'split' || side === 'bonus') {
+      t.ratio = +f.qty.value;
+      delete t.price; delete t.qty;
+    }
+    const err = addTx(t);
+    if (err) { alert(err); return; }
+    f.reset();
+    f.date.value = today();
+  };
+  $('file').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const d = JSON.parse(await file.text());
+      if (!Array.isArray(d.txs)) throw new Error();
+      const check = ENGINE.replay(d.txs, { method });
+      if (check.errors.length) { alert('الملف فيه أخطاء: ' + check.errors[0].msg); return; }
+      if (!confirm('سيُستبدل الحالي بمحتوى الملف. نسخة احتياطية تلقائية ستُحفظ قبل ذلك. متابعة؟')) return;
+      localStorage.setItem(STORE_KEY + '_backup_' + Date.now(), localStorage.getItem(STORE_KEY) || '');
+      state = { txs: d.txs, snapshots: [] };
+      save(); render();
+    } catch (_) { alert('ملف غير صالح'); }
+    e.target.value = '';
+  };
+  $('wadd').onsubmit = e => { e.preventDefault(); addWatch(e.target.sym.value); e.target.reset(); };
+  $('rep').onclick = exportReport;
+  $('exp').onclick = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `portfolio-${today()}.json`;
+    a.click();
+  };
+  $('f_date').value = today();
+}
+
+/* ----- العرض ----- */
+function render() {
+  ensureSnapshots();
+  const c = current();
+  const cur = currency;
+  const v = x => toView(x);
+  const label = cur === 'SAR' ? 'ريال' : 'دولار';
+
+  $('status').textContent = pricesAsOf
+    ? `آخر تحديث للأسعار: ${pricesAsOf}`
+    : 'الأسعار غير متوفرة حالياً، تُعرض آخر قيم محفوظة';
+  $('cur').textContent = cur === 'SAR' ? 'عرض بالدولار' : 'عرض بالريال';
+
+  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+  document.querySelectorAll('section[data-sec]').forEach(s => s.hidden = s.dataset.sec !== view);
+
+  if (view === 'summary') renderSummary(c, v, label);
+  if (view === 'assets') renderAssets(c, v, label);
+  if (view === 'txs') renderTxs(v, label);
+  if (view === 'snaps') renderSnaps(v, label);
+  if (view === 'analysis') renderAnalysis(c, v, label);
+  if (c.errors.length) $('errs').textContent = 'تنبيه: ' + c.errors.length + ' عملية بها خلل وتم تجاهلها';
+  else $('errs').textContent = '';
+}
+
+function renderSummary(c, v, label) {
+  const unreal = c.unrealizedSAR;
+  const realized = c.realized.SAR + c.realized.USD * ENGINE.USD_SAR_PEG;
+  const income = c.income.SAR + c.income.USD * ENGINE.USD_SAR_PEG;
+  const cards = [
+    ['القيمة الحالية', num(v(c.valueSAR)), label],
+    ['التكلفة', num(v(c.costSAR)), label],
+    ['ربح غير محقق', signed(v(unreal)), label, cls(unreal)],
+    ['ربح محقق', signed(v(realized)), label, cls(realized)],
+    ['توزيعات مستلمة', num(v(income)), label],
+    ['صافي الإيداعات', num(v(c.netDeposits.SAR + c.netDeposits.USD * ENGINE.USD_SAR_PEG)), label],
+  ];
+  $('cards').innerHTML = cards.map(([t, val, u, k]) =>
+    `<div class="card"><small>${t}</small><b class="${k || ''}">${val}</b><em>${u}</em></div>`).join('');
+
+  const missing = c.missing.length
+    ? `<p class="warn">أسعار غير متوفرة للأصول: ${c.missing.map(esc).join('، ')}</p>` : '';
+  $('summary-missing').innerHTML = missing;
+
+  const top = c.holdings.filter(h => h.unrealized !== null);
+  const best = [...top].sort((a, b) => b.unrealized - a.unrealized).slice(0, 3);
+  const worst = [...top].sort((a, b) => a.unrealized - b.unrealized).slice(0, 3);
+  $('best').innerHTML = best.length ? best.map(h => row(h, v)).join('') : '<p class="empty">لا توجد أصول بعد</p>';
+  $('worst').innerHTML = worst.length ? worst.map(h => row(h, v)).join('') : '';
+
+  const types = {};
+  c.holdings.forEach(h => { if (h.value !== null) types[h.type] = (types[h.type] || 0) + h.value; });
+  const tt = Object.entries(types);
+  $('alloc').innerHTML = tt.length
+    ? tt.map(([t, val]) => `<span>${esc(TYPE_LABEL[t] || t)}</span><b>${num(c.valueSAR ? val / c.valueSAR * 100 : 0, 1)}%</b>`).join('')
+    : '<p class="empty">لا توزيع بعد</p>';
+}
+const row = (h, v) => `<div class="line"><span><b>${esc(h.symbol)}</b> ${esc(h.name)}</span><span class="${cls(h.unrealized)}">${signed(v(h.unrealized))}</span></div>`;
+
+const TYPE_LABEL = { stock: 'سهم سعودي', us_stock: 'سهم أمريكي', fund: 'صندوق', sukuk: 'صكوك', crypto: 'عملة رقمية', cash: 'نقد', other: 'أخرى' };
+
+function renderAssets(c, v, label) {
+  if (!c.holdings.length) { $('assets').innerHTML = '<tr><td class="empty">لا توجد أصول. أضف عملية شراء من تبويب الصفقات.</td></tr>'; return; }
+  $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>متوسط التكلفة</th><th>السعر</th><th>القيمة (${label})</th><th>الربح (${label})</th><th>الوزن</th></tr>` +
+    c.holdings.map(h => `<tr>
+      <td><b>${esc(h.symbol)}</b><br><small>${esc(h.name)}</small></td>
+      <td>${esc(TYPE_LABEL[h.type] || h.type)}</td>
+      <td>${num(h.qty, 4)}</td>
+      <td>${num(h.avgCost)}</td>
+      <td>${h.price === null ? '<span class="warn">غير متوفر</span>' : num(h.price)}</td>
+      <td>${h.value === null ? '—' : num(v(h.value))}</td>
+      <td class="${cls(h.unrealized)}">${h.unrealized === null ? '—' : signed(v(h.unrealized))}</td>
+      <td>${h.weight === null ? '—' : num(h.weight, 1) + '%'}</td>
+    </tr>`).join('');
+}
+
+function renderTxs(v, label) {
+  const txs = [...state.txs].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  if (!txs.length) { $('txs').innerHTML = '<tr><td class="empty">لا توجد عمليات بعد</td></tr>'; return; }
+  const SIDE = { buy: 'شراء', sell: 'بيع', dividend: 'توزيع', deposit: 'إيداع', withdraw: 'سحب', split: 'تجزئة', bonus: 'منحة' };
+  $('txs').innerHTML = `<tr><th>التاريخ</th><th>النوع</th><th>الرمز</th><th>الكمية</th><th>السعر / المبلغ</th><th>العمولة</th><th>العملة</th><th></th></tr>` +
+    txs.map(t => `<tr>
+      <td>${esc(t.date)}</td>
+      <td>${SIDE[t.side] || esc(t.side)}</td>
+      <td>${esc(t.symbol || '—')}</td>
+      <td>${t.qty !== undefined ? num(t.qty, 4) : (t.ratio !== undefined ? 'نسبة ' + num(t.ratio, 4) : '—')}</td>
+      <td>${t.price !== undefined ? num(t.price) : (t.amount !== undefined ? num(t.amount) : '—')}</td>
+      <td>${num(t.fee || 0)}</td>
+      <td>${esc(t.currency)}</td>
+      <td><button class="red" onclick="deleteTx(${t.id})">حذف</button></td>
+    </tr>`).join('');
+}
+
+function renderSnaps(v, label) {
+  if (!state.snapshots.length) { $('snaps').innerHTML = '<tr><td class="empty">لا توجد لقطات بعد. تُحفظ تلقائياً في نهاية كل ربع.</td></tr>'; return; }
+  $('snaps').innerHTML = `<tr><th>التاريخ</th><th>النوع</th><th>القيمة (${label})</th><th>التكلفة</th><th>غير محقق</th><th>محقق</th><th>الحالة</th><th></th></tr>` +
+    [...state.snapshots].reverse().map(s => `<tr>
+      <td>${esc(s.date)}</td>
+      <td>${s.kind === 'annual' ? 'سنوية' : 'ربعية'}</td>
+      <td>${num(v(s.valueSAR))}</td>
+      <td>${num(v(s.costSAR))}</td>
+      <td class="${cls(s.unrealizedSAR)}">${signed(v(s.unrealizedSAR))}</td>
+      <td class="${cls(s.realizedSAR)}">${signed(v(s.realizedSAR))}</td>
+      <td>${s.locked ? 'مقفلة' : (s.missing.length ? '<span class="warn">أسعار ناقصة</span>' : 'مفتوحة')}</td>
+      <td><button class="ghost" onclick="unlockSnapshot('${s.date}')">${s.locked ? 'فتح' : 'قفل'}</button></td>
+    </tr>`).join('');
+}
+
+/* ----- التشغيل ----- */
+bind();
+render();
+loadPrices();
+
+</script>
+</body>
+</html>
