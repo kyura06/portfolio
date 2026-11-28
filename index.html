@@ -974,9 +974,9 @@ function renderSummary(c, v, label) {
     ? `<p class="warn">أسعار غير متوفرة للأصول: ${c.missing.map(esc).join('، ')}</p>` : '';
   $('summary-missing').innerHTML = missing;
 
-  const top = c.holdings.filter(h => h.unrealized !== null);
-  const best = [...top].sort((a, b) => b.unrealized - a.unrealized).slice(0, 3);
-  const worst = [...top].sort((a, b) => a.unrealized - b.unrealized).slice(0, 3);
+  const top = c.holdings.filter(h => h.pnlPct !== null);
+  const best = [...top].sort((a, b) => b.pnlPct - a.pnlPct).slice(0, 3);
+  const worst = [...top].sort((a, b) => a.pnlPct - b.pnlPct).slice(0, 3);
   $('best').innerHTML = best.length ? best.map(h => row(h, v)).join('') : '<p class="empty">لا توجد أصول بعد</p>';
   $('worst').innerHTML = worst.length ? worst.map(h => row(h, v)).join('') : '';
 
@@ -987,7 +987,7 @@ function renderSummary(c, v, label) {
     ? tt.map(([t, val]) => `<span>${esc(TYPE_LABEL[t] || t)}</span><b>${num(c.valueSAR ? val / c.valueSAR * 100 : 0, 1)}%</b>`).join('')
     : '<p class="empty">لا توزيع بعد</p>';
 }
-const row = (h, v) => `<div class="line"><span><b>${esc(h.symbol)}</b> ${esc(h.name)}</span><span>${h.price === null ? '' : num(h.price) + ' · '}<b class="${cls(h.pnlPct)}">${h.pnlPct === null ? '—' : signed(h.pnlPct, 2) + '%'}</b> · <span class="${cls(h.unrealized)}">${signed(v(h.unrealized))}</span></span></div>`;
+const row = (h, v) => `<div class="line"><span><b>${esc(h.symbol)}</b> ${esc(h.name)}</span><span><b class="${cls(h.pnlPct)}">${signed(h.pnlPct, 2)}%</b> · <span class="${cls(h.unrealized)}">${signed(v(h.unrealized))}</span></span></div>`;
 
 const TYPE_LABEL = { stock: 'سهم سعودي', us_stock: 'سهم أمريكي', fund: 'صندوق', sukuk: 'صكوك', crypto: 'عملة رقمية', cash: 'نقد', other: 'أخرى' };
 
