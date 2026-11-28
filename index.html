@@ -617,8 +617,11 @@ function ensureSnapshots() {
   while (q < now) {
     // لا تُنشأ لقطة دون أسعار تاريخية لذلك الربع، حتى لا تظهر قيمة صفرية مضللة
     if (!state.snapshots.some(s => s.date === q) && historicalPrices[q]) {
-      const snap = ENGINE.snapshotAt(state.txs, q, historicalPrices, { method });
-      state.snapshots.push({ ...snap, kind: q.endsWith('-12-31') ? 'annual' : 'quarterly', locked: q.slice(0, 4) < now.slice(0, 4) });
+      const snap = ENGINE.snapshotAt(state.txs, q, { [q]: historicalPrices[q] }, { method });
+      // لا تُحفظ لقطة ناقصة الأسعار، لأنها ستبقى خاطئة إلى الأبد
+      if (snap.missing.length === 0) {
+        state.snapshots.push({ ...snap, kind: q.endsWith('-12-31') ? 'annual' : 'quarterly', locked: q.slice(0, 4) < now.slice(0, 4) });
+      }
     }
     const [y, m] = q.split('-').map(Number);
     const next = m + 3 > 12 ? new Date(Date.UTC(y + 1, 2, 28)) : new Date(Date.UTC(y, m + 2, 28));
@@ -627,8 +630,87 @@ function ensureSnapshots() {
   state.snapshots.sort((a, b) => a.date.localeCompare(b.date));
   save();
 }
-// الأسعار التاريخية تأتي من prices-history.json لاحقاً، وهنا فارغة
+// الأسعار التاريخية: { 'YYYY-MM-DD': { SYMBOL: price } } لنهايات الأرباع
 let historicalPrices = {};
+const HIST_KEY = 'portfolio_hist_v1';
+let histStore = {};   // { KEY: { fetched: 'YYYY-MM-DD', dates: [], closes: [] } }
+const BENCH = 'TASI';  // مؤشر المقارنة
+
+function loadHist() {
+  try { histStore = JSON.parse(localStorage.getItem(HIST_KEY)) || {}; } catch (_) { histStore = {}; }
+}
+function saveHist() { localStorage.setItem(HIST_KEY, JSON.stringify(histStore)); }
+
+async function fetchHistory(key) {
+  const sym = key === BENCH ? '^TASI.SR' : toProviderSymbol(key);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const r = await fetch(PRICE_WORKER + encodeURIComponent(sym) + '&hist=1', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d.dates) && d.dates.length) return { dates: d.dates, closes: d.closes };
+      }
+    } catch (_) { /* نعيد المحاولة */ }
+    if (attempt === 1) await new Promise(res => setTimeout(res, 1500));
+  }
+  return null;
+}
+
+// يجلب السلسلة مرة واحدة في اليوم لكل رمز، ويكمّل الناقص فقط
+async function refreshHistory() {
+  const today = new Date().toISOString().slice(0, 10);
+  const keys = [...new Set([...trackedSymbols(), BENCH])];
+  for (const key of keys) {
+    if (histStore[key] && histStore[key].fetched === today) continue;
+    const h = await fetchHistory(key);
+    if (h) histStore[key] = { fetched: today, dates: h.dates, closes: h.closes };
+    await new Promise(res => setTimeout(res, 1200));
+  }
+  saveHist();
+  buildHistoricalPrices();
+}
+
+// آخر إغلاق على أو قبل التاريخ
+function closeOn(key, date) {
+  const h = histStore[key];
+  if (!h) return null;
+  let v = null;
+  for (let i = 0; i < h.dates.length; i++) {
+    if (h.dates[i] <= date) v = h.closes[i]; else break;
+  }
+  return v;
+}
+
+function buildHistoricalPrices() {
+  historicalPrices = {};
+  if (!state.txs.length) return;
+  const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
+  const now = today();
+  let q = ENGINE.quarterEnd(first);
+  while (q < now) {
+    const row = {};
+    for (const key of Object.keys(histStore)) {
+      if (key === BENCH) continue;
+      const v = closeOn(key, q);
+      if (v !== null) row[key] = v;
+    }
+    historicalPrices[q] = row;
+    const [y, m] = q.split('-').map(Number);
+    const next = m + 3 > 12 ? new Date(Date.UTC(y + 1, 2, 28)) : new Date(Date.UTC(y, m + 2, 28));
+    q = ENGINE.quarterEnd(next.toISOString().slice(0, 10));
+  }
+}
+
+// أداء تاسي من أول صفقة حتى آخر إغلاق، بالنسبة المئوية
+function benchmarkReturn() {
+  if (!state.txs.length || !histStore[BENCH]) return null;
+  const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
+  const h = histStore[BENCH];
+  const start = closeOn(BENCH, first);
+  const end = h.closes[h.closes.length - 1];
+  if (!start || !end) return null;
+  return (end / start - 1) * 100;
+}
 
 function unlockSnapshot(date) {
   const s = state.snapshots.find(x => x.date === date);
@@ -843,8 +925,10 @@ function renderSummary(c, v, label) {
   const unreal = c.unrealizedSAR;
   const realized = c.realized.SAR + c.realized.USD * ENGINE.USD_SAR_PEG;
   const income = c.income.SAR + c.income.USD * ENGINE.USD_SAR_PEG;
+  const bench = benchmarkReturn();
   const cards = [
     ['القيمة الحالية', num(v(c.valueSAR)), label],
+    ['تاسي منذ أول صفقة', bench === null ? '—' : signed(bench, 2) + '%', '', bench === null ? '' : cls(bench)],
     ['التكلفة', num(v(c.costSAR)), label],
     ['ربح غير محقق', signed(v(unreal)), label, cls(unreal)],
     ['ربح محقق', signed(v(realized)), label, cls(realized)],
@@ -924,9 +1008,12 @@ function renderSnaps(v, label) {
 
 /* ----- التشغيل ----- */
 loadCachedPrices();
+loadHist();
+buildHistoricalPrices();
 bind();
 render();
 refreshPrices();
+refreshHistory().then(() => render());
 setInterval(refreshPrices, REFRESH_MS);
 
 </script>
