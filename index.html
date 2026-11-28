@@ -609,6 +609,8 @@ function deleteTx(id) {
 
 /* ----- اللقطات الربعية والسنوية ----- */
 function ensureSnapshots() {
+  // تنظيف: إزالة لقطات سابقة لا توجد قبلها أي صفقة
+  state.snapshots = state.snapshots.filter(s => state.txs.some(t => t.date <= s.date));
   // لقطة لكل ربع انتهى وله صفقات، بسعر تاريخي إن وُجد، وإلا تُعلَّم بغياب السعر
   if (!state.txs.length) return;
   const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
@@ -616,7 +618,9 @@ function ensureSnapshots() {
   let q = ENGINE.quarterEnd(first);
   while (q < now) {
     // لا تُنشأ لقطة دون أسعار تاريخية لذلك الربع، حتى لا تظهر قيمة صفرية مضللة
-    if (!state.snapshots.some(s => s.date === q) && historicalPrices[q]) {
+    // لا لقطة قبل أول صفقة، ولا لقطة في فترة لا توجد فيها أي صفقة مسجلة
+    const hasTxBy = state.txs.some(t => t.date <= q);
+    if (hasTxBy && !state.snapshots.some(s => s.date === q) && historicalPrices[q]) {
       const snap = ENGINE.snapshotAt(state.txs, q, { [q]: historicalPrices[q] }, { method });
       // لا تُحفظ لقطة ناقصة الأسعار، لأنها ستبقى خاطئة إلى الأبد
       if (snap.missing.length === 0) {
@@ -633,7 +637,8 @@ function ensureSnapshots() {
 // الأسعار التاريخية: { 'YYYY-MM-DD': { SYMBOL: price } } لنهايات الأرباع
 let historicalPrices = {};
 const HIST_KEY = 'portfolio_hist_v1';
-let histStore = {};   // { KEY: { fetched: 'YYYY-MM-DD', dates: [], closes: [] } }
+let histStore = {};
+let histStatus = 'السلسلة التاريخية: جارٍ الجلب...';   // { KEY: { fetched: 'YYYY-MM-DD', dates: [], closes: [] } }
 const BENCH = 'TASI';  // مؤشر المقارنة
 
 function loadHist() {
@@ -660,14 +665,22 @@ async function fetchHistory(key) {
 async function refreshHistory() {
   const today = new Date().toISOString().slice(0, 10);
   const keys = [...new Set([...trackedSymbols(), BENCH])];
+  const failed = [];
   for (const key of keys) {
     if (histStore[key] && histStore[key].fetched === today) continue;
     const h = await fetchHistory(key);
     if (h) histStore[key] = { fetched: today, dates: h.dates, closes: h.closes };
+    else failed.push(key);
     await new Promise(res => setTimeout(res, 1200));
   }
+  const okCount = keys.filter(k => histStore[k]).length;
+  histStatus = `السلسلة التاريخية: ${okCount} من ${keys.length}` +
+    (failed.length ? ` (لم تُجلب: ${failed.join('، ')})` : '');
   saveHist();
   buildHistoricalPrices();
+  const snaps = state.snapshots.length;
+  histStatus += ` | لقطات: ${snaps}`;
+  render();
 }
 
 // آخر إغلاق على أو قبل التاريخ
@@ -907,6 +920,7 @@ function render() {
   $('status').textContent = pricesAsOf
     ? `آخر تحديث للأسعار: ${pricesAsOf}`
     : 'الأسعار غير متوفرة حالياً، تُعرض آخر قيم محفوظة';
+  $('status').textContent += ' | ' + histStatus;
   $('cur').textContent = cur === 'SAR' ? 'عرض بالدولار' : 'عرض بالريال';
 
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === view));
