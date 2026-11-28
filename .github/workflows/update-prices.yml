@@ -1,0 +1,41 @@
+# .github/workflows/update-prices.yml
+name: تحديث الأسعار
+
+on:
+  schedule:
+    # كل 15 دقيقة تقريباً من 07:00 إلى 12:45 UTC (10:00 إلى 15:45 بتوقيت الرياض)، الأحد إلى الخميس
+    - cron: "*/15 7-12 * * 0-4"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-prices
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: تحديث prices.json
+        run: python3 update_prices.py
+
+      - name: حفظ التغييرات إن وُجدت
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add prices.json
+          if git diff --cached --quiet; then
+            echo "لا تغييرات"
+          else
+            git commit -m "prices: update $(date -u +%Y-%m-%dT%H:%MZ)"
+            git push
+          fi
