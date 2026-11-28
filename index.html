@@ -91,6 +91,8 @@ form.tx label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-
       <div class="card"><h3>أعلى الخسائر غير المحققة</h3><div id="worst"></div></div>
     </div>
     <div class="card"><h3>التوزيع حسب النوع</h3><div class="alloc" id="alloc"></div></div>
+    <div class="card"><h3>توزيع الشركات</h3><div id="pie"></div></div>
+    <div class="card"><h3>أداء المحفظة</h3><div id="perf"></div></div>
   </section>
 
   <section data-sec="assets" hidden>
@@ -143,6 +145,10 @@ form.tx label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-
       <form id="wadd" class="tx"><label>الرمز <input name="sym" placeholder="1120"></label><button type="submit">إضافة للمتابعة</button></form>
     </div>
     <div id="analysis"></div>
+  </section>
+
+  <section data-sec="detail" hidden>
+    <div id="detail"></div>
   </section>
 
   <section data-sec="snaps" hidden>
@@ -521,10 +527,11 @@ function load() {
     const d = JSON.parse(localStorage.getItem(STORE_KEY));
     if (d && Array.isArray(d.txs)) return {
       txs: d.txs, snapshots: d.snapshots || [],
-      targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {}
+      targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
+      financials: d.financials || {}
     };
   } catch (_) { /* بيانات تالفة: نبدأ من جديد دون انهيار */ }
-  return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {} };
+  return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {} };
 }
 function save() {
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
@@ -834,7 +841,7 @@ function renderAnalysis(c, v, label) {
       </div>`).join('') || '<small class="empty">لا توجد ملاحظات</small>';
     return `<div class="card">
       <div class="head">
-        <div><b>${esc(sym)}</b> ${h ? esc(h.name) : ''} ${badge}</div>
+        <div><b style="cursor:pointer;text-decoration:underline" onclick="openAsset('${sym}')">${esc(sym)}</b> ${h ? esc(h.name) : ''} ${badge}</div>
         <div>${price === null ? '<span class="warn">السعر غير متوفر</span>' : 'السعر <b>' + num(price) + '</b>'}</div>
         <select onchange="setStatus('${sym}', this.value)">
           ${STATUS.map(s => `<option ${s === entry.status ? 'selected' : ''}>${s}</option>`).join('')}
@@ -856,6 +863,197 @@ function renderAnalysis(c, v, label) {
     </div>`;
   });
   $('analysis').innerHTML = blocks.join('');
+}
+
+/* ----- صفحة الأصل: الأداء والمؤشرات والبيانات المالية ----- */
+let detailSym = null;
+const FIN_FIELDS = [
+  ['rev', 'الإيرادات'], ['net', 'صافي الربح'], ['eps', 'ربحية السهم'],
+  ['assets', 'إجمالي الأصول'], ['equity', 'حقوق الملكية'], ['debt', 'إجمالي الديون'], ['dps', 'توزيع للسهم'],
+];
+
+function openAsset(sym) { detailSym = sym; view = 'detail'; render(); window.scrollTo(0, 0); }
+function closeAsset() { view = 'assets'; render(); }
+
+// عائد الأصل منذ تاريخ معين، من السلسلة التاريخية
+function returnSince(sym, date) {
+  const h = histStore[sym];
+  if (!h || !h.closes.length) return null;
+  const base = closeOn(sym, date);
+  const last = h.closes[h.closes.length - 1];
+  return base ? (last / base - 1) * 100 : null;
+}
+
+function daysAgo(n) {
+  const d = new Date(today() + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
+// مؤشرات فنية من السلسلة اليومية
+function indicators(sym) {
+  const h = histStore[sym];
+  if (!h || h.closes.length < 2) return null;
+  const c = h.closes, n = c.length, last = c[n - 1];
+  const ma = k => n >= k ? c.slice(-k).reduce((s, x) => s + x, 0) / k : null;
+
+  // RSI(14) بطريقة Wilder
+  let rsi = null;
+  if (n > 15) {
+    let ag = 0, al = 0;
+    for (let i = 1; i <= 14; i++) { const d = c[i] - c[i - 1]; if (d > 0) ag += d; else al -= d; }
+    ag /= 14; al /= 14;
+    for (let i = 15; i < n; i++) {
+      const d = c[i] - c[i - 1];
+      ag = (ag * 13 + Math.max(d, 0)) / 14;
+      al = (al * 13 + Math.max(-d, 0)) / 14;
+    }
+    rsi = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  }
+
+  // آخر سنة تداول
+  const y = c.slice(-252);
+  const hi = Math.max(...y), lo = Math.min(...y);
+  const rets = [];
+  for (let i = 1; i < y.length; i++) rets.push(y[i] / y[i - 1] - 1);
+  let vol = null;
+  if (rets.length > 1) {
+    const mean = rets.reduce((s, x) => s + x, 0) / rets.length;
+    const sd = Math.sqrt(rets.reduce((s, x) => s + (x - mean) ** 2, 0) / (rets.length - 1));
+    vol = sd * Math.sqrt(252) * 100;
+  }
+  let peak = y[0], mdd = 0;
+  for (const x of y) { if (x > peak) peak = x; mdd = Math.min(mdd, x / peak - 1); }
+
+  return {
+    last, ma50: ma(50), ma200: ma(200), rsi, hi, lo,
+    fromHi: (last / hi - 1) * 100, vol, mdd: mdd * 100,
+    lastDate: h.dates[n - 1], count: n,
+  };
+}
+
+function finPeriods(sym) {
+  return Object.keys((state.financials || {})[sym] || {}).sort().reverse();
+}
+
+function addFin(sym, form) {
+  const period = `${form.year.value}-${form.half.value}`;
+  const values = {};
+  for (const [k] of FIN_FIELDS) {
+    const x = parseFloat(form[k].value);
+    if (!isNaN(x)) values[k] = x;
+  }
+  if (!Object.keys(values).length) return;
+  state.financials = state.financials || {};
+  state.financials[sym] = state.financials[sym] || {};
+  state.financials[sym][period] = values;
+  save();
+  render();
+}
+
+function delFin(sym, period) {
+  if (!confirm(`حذف بيانات الفترة ${period}؟`)) return;
+  delete state.financials[sym][period];
+  save();
+  render();
+}
+
+function renderDetail(c, v, label) {
+  const sym = detailSym;
+  if (!sym) { $('detail').innerHTML = '<p class="empty">اختر أصلاً من جدول الأصول.</p>'; return; }
+  const h = c.holdings.find(x => x.symbol === sym);
+  const price = h ? h.price : (prices[sym] ?? null);
+  const t = state.targets[sym] || {};
+  const entry = state.notes[sym] || { status: 'متابعة', items: [] };
+  const ind = indicators(sym);
+  const PERIODS = [['شهر', daysAgo(30)], ['3 أشهر', daysAgo(91)], ['6 أشهر', daysAgo(182)],
+    ['منذ بداية السنة', today().slice(0, 4) + '-01-01'], ['سنة', daysAgo(365)]];
+  const perfCells = PERIODS.map(([name, d]) => {
+    const r = returnSince(sym, d);
+    return `<div class="card"><small>${name}</small><b class="${cls(r)}">${r === null ? '—' : signed(r, 2) + '%'}</b></div>`;
+  }).join('');
+
+  const yr = (ind && ind.count) ? sliceYear(sym) : [];
+  const chart = yr.length > 1
+    ? lineSvg(yr.map(p => ({ date: p.date, y: p.y })))
+    : '<p class="empty">لا توجد سلسلة تاريخية كافية لرسم الأداء</p>';
+
+  const trend = (x, base) => x === null || base === null ? '—' : (x >= base ? '<span class="pos">فوق</span>' : '<span class="neg">تحت</span>');
+  const indRows = ind ? `
+    <tr><td>السعر الأخير</td><td>${num(ind.last)}</td><td><small>${esc(ind.lastDate)}</small></td></tr>
+    <tr><td>المتوسط 50 يوم</td><td>${ind.ma50 === null ? '—' : num(ind.ma50)}</td><td>${trend(ind.last, ind.ma50)}</td></tr>
+    <tr><td>المتوسط 200 يوم</td><td>${ind.ma200 === null ? '—' : num(ind.ma200)}</td><td>${trend(ind.last, ind.ma200)}</td></tr>
+    <tr><td>RSI (14)</td><td>${ind.rsi === null ? '—' : num(ind.rsi, 1)}</td><td>${ind.rsi === null ? '' : ind.rsi >= 70 ? '<span class="neg">تشبع شرائي</span>' : ind.rsi <= 30 ? '<span class="pos">تشبع بيعي</span>' : 'محايد'}</td></tr>
+    <tr><td>أعلى سعر سنة</td><td>${num(ind.hi)}</td><td>${num(ind.fromHi, 1)}% عنه</td></tr>
+    <tr><td>أدنى سعر سنة</td><td>${num(ind.lo)}</td><td></td></tr>
+    <tr><td>التقلب السنوي</td><td>${ind.vol === null ? '—' : num(ind.vol, 1) + '%'}</td><td></td></tr>
+    <tr><td>أقصى تراجع (سنة)</td><td>${num(ind.mdd, 1)}%</td><td></td></tr>` : '<tr><td colspan="3" class="empty">لا توجد بيانات كافية للمؤشرات</td></tr>';
+
+  const periods = finPeriods(sym);
+  const finTable = periods.length ? `
+    <table><tr><th>المؤشر</th>${periods.map(p => `<th>${p} <button class="red" onclick="delFin('${sym}', '${p}')">حذف</button></th>`).join('')}</tr>
+    ${FIN_FIELDS.map(([k, name]) => `<tr><td>${name}</td>${periods.map(p => {
+      const x = state.financials[sym][p][k];
+      return `<td>${x === undefined ? '—' : num(x, 2)}</td>`;
+    }).join('')}</tr>`).join('')}
+    </table>` : '<p class="empty">لم تُدخل بيانات مالية بعد.</p>';
+
+  const finForm = `<form class="tx" onsubmit="event.preventDefault(); addFin('${sym}', this)">
+      <label>السنة <input name="year" type="number" min="2000" max="2100" value="${today().slice(0, 4)}" required></label>
+      <label>النصف <select name="half"><option value="H1">الأول</option><option value="H2">الثاني</option></select></label>
+      ${FIN_FIELDS.map(([k, name]) => `<label>${name} <input name="${k}" type="number" step="any"></label>`).join('')}
+      <button type="submit">حفظ الفترة</button>
+    </form>
+    <small class="empty">أدخل الأرقام كما في التقرير (بالمليون أو كما هي في التقرير)، ويُحفظ كل نصف سنة فقط.</small>`;
+
+  $('detail').innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <button class="ghost" onclick="closeAsset()">رجوع للأصول</button>
+      <div><b>${esc(h ? h.name : sym)}</b> <small>${esc(sym)} · ${esc(TYPE_LABEL[h ? h.type : 'stock'] || '')}</small></div>
+      <div>السعر <b>${price === null ? '—' : num(price)}</b> ${label}</div>
+    </div>
+
+    <div class="card"><h3>الأداء</h3><div class="cards">${perfCells}</div></div>
+
+    <div class="grid2">
+      <div class="card"><h3>معلومات المركز</h3>
+        ${h ? `<div class="line"><span>الكمية</span><span>${num(h.qty, 0)}</span></div>
+          <div class="line"><span>إجمالي التكلفة</span><span>${num(v(h.cost))}</span></div>
+          <div class="line"><span>متوسط التكلفة للسهم</span><span>${num(h.avgCost)}</span></div>
+          <div class="line"><span>القيمة الحالية</span><span>${h.value === null ? '—' : num(v(h.value))}</span></div>
+          <div class="line"><span>نسبة الربح</span><span class="${cls(h.pnlPct)}">${signed(h.pnlPct, 2)}%</span></div>
+          <div class="line"><span>نسبة التوزيعات</span><span>${signed(h.incomePct, 2)}%</span></div>
+          <div class="line"><span>الإجمالي</span><span class="${cls(h.totalPct)}">${signed(h.totalPct, 2)}%</span></div>
+          <div class="line"><span>الوزن في المحفظة</span><span>${h.weight === null ? '—' : num(h.weight, 1) + '%'}</span></div>`
+          : '<p class="empty">لا يوجد مركز مفتوح حالياً (متابعة فقط)</p>'}
+        <div class="line"><span>الحالة</span><span>${esc(entry.status)}</span></div>
+        <div class="line"><span>الأهداف</span><span>شراء ${t.buy ?? '—'} · بيع ${t.sell ?? '—'} · وقف ${t.stop ?? '—'}</span></div>
+        <div class="line"><span>عدد الملاحظات</span><span>${entry.items.length}</span></div>
+      </div>
+      <div class="card"><h3>المؤشرات الفنية</h3><table>${indRows}</table></div>
+    </div>
+
+    <div class="card"><h3>الرسم البياني (سنة)</h3>${chart}</div>
+
+    <div class="card"><h3>البيانات المالية (كل نصف سنة)</h3>
+      ${finForm}
+      <div class="wrap" style="margin-top:12px">${finTable}</div>
+    </div>
+
+    <div class="card"><h3>الأخبار</h3>
+      <p class="empty">قسم الأخبار لم يُفعَّل بعد، ويحتاج تعديلاً في الـ Worker سنتفق عليه في الخطوة القادمة.</p>
+    </div>`;
+}
+
+// سلسلة السنة الأخيرة لرسم الأصل
+function sliceYear(sym) {
+  const h = histStore[sym];
+  if (!h) return [];
+  const n = h.closes.length;
+  const from = Math.max(0, n - 252);
+  const out = [];
+  for (let i = from; i < n; i++) out.push({ date: h.dates[i], y: h.closes[i] });
+  return out;
 }
 
 /* ----- الأحداث ----- */
@@ -942,6 +1140,7 @@ function render() {
   if (view === 'txs') renderTxs(v, label);
   if (view === 'snaps') renderSnaps(v, label);
   if (view === 'analysis') renderAnalysis(c, v, label);
+  if (view === 'detail') renderDetail(c, v, label);
   if (c.errors.length) $('errs').textContent = 'تنبيه: ' + c.errors.length + ' عملية بها خلل وتم تجاهلها';
   else $('errs').textContent = '';
 }
@@ -965,7 +1164,6 @@ function renderSummary(c, v, label) {
     ['ربح محقق', signed(v(realized)), `${pctText(realPct)} من تكلفة ما بِيع`, cls(realized)],
     ['توزيعات مستلمة', num(v(income)), `${pctText(incomePct)} من إجمالي المشتريات`],
     ['إجمالي الربح', signed(v(unreal + realized + income)), `${pctText(pctOf(unreal + realized + income, boughtSAR))} من إجمالي المشتريات`, cls(unreal + realized + income)],
-    ['صافي الإيداعات', num(v(c.netDeposits.SAR + c.netDeposits.USD * PEG)), label],
   ];
   $('cards').innerHTML = cards.map(([t, val, u, k]) =>
     `<div class="card"><small>${t}</small><b class="${k || ''}">${val}</b><em>${u}</em></div>`).join('');
@@ -986,7 +1184,135 @@ function renderSummary(c, v, label) {
   $('alloc').innerHTML = tt.length
     ? tt.map(([t, val]) => `<span>${esc(TYPE_LABEL[t] || t)}</span><b>${num(c.valueSAR ? val / c.valueSAR * 100 : 0, 1)}%</b>`).join('')
     : '<p class="empty">لا توزيع بعد</p>';
+
+  $('pie').innerHTML = pieSvg(c.holdings.filter(h => h.value !== null && h.weight > 0)
+    .map(h => ({ label: `${h.symbol} ${h.name}`, w: h.weight })));
+  renderPerf(v, label);
 }
+
+// ----- توزيع الشركات (دائري) -----
+const PALETTE = ['#4f8cff', '#2ecc71', '#f5a623', '#e74c3c', '#9b59b6', '#1abc9c', '#f1c40f', '#e67e22', '#3498db', '#95a5a6'];
+
+function pieSvg(items) {
+  const total = items.reduce((s, i) => s + i.w, 0);
+  if (!total) return '<p class="empty">لا توزيع بعد</p>';
+  const cx = 100, cy = 100, R = 90;
+  let a = -Math.PI / 2, paths = '', legend = '';
+  items.forEach((it, i) => {
+    const frac = it.w / total;
+    const color = PALETTE[i % PALETTE.length];
+    if (frac >= 0.9999) {
+      paths += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${color}"/>`;
+    } else {
+      const a2 = a + frac * 2 * Math.PI;
+      const x1 = cx + R * Math.cos(a), y1 = cy + R * Math.sin(a);
+      const x2 = cx + R * Math.cos(a2), y2 = cy + R * Math.sin(a2);
+      paths += `<path d="M${cx},${cy} L${x1.toFixed(2)},${y1.toFixed(2)} A${R},${R} 0 ${frac > 0.5 ? 1 : 0} 1 ${x2.toFixed(2)},${y2.toFixed(2)} Z" fill="${color}"/>`;
+      a = a2;
+    }
+    legend += `<div style="display:flex;align-items:center;gap:8px;margin:4px 0"><i style="width:12px;height:12px;border-radius:3px;background:${color};display:inline-block"></i><span style="flex:1">${esc(it.label)}</span><b>${num(frac * 100, 1)}%</b></div>`;
+  });
+  return `<div style="display:flex;flex-wrap:wrap;gap:20px;align-items:center;justify-content:center">
+    <svg viewBox="0 0 200 200" style="width:200px;height:200px">${paths}</svg>
+    <div style="min-width:200px;flex:1">${legend}</div></div>`;
+}
+
+// ----- أداء المحفظة عبر الزمن -----
+let perfPeriod = '1Y';
+const PERF_PERIODS = [['1M', '1 شهر'], ['3M', '3 أشهر'], ['6M', '6 أشهر'], ['YTD', 'منذ بداية السنة'], ['1Y', 'سنة'], ['ALL', 'الكل']];
+
+function setPerfPeriod(p) { perfPeriod = p; render(); }
+
+// أسعار كل الرموز في تاريخ معين (آخر إغلاق على أو قبله)
+function pricesAt(date) {
+  const prices = {};
+  for (const key of Object.keys(histStore)) {
+    const px = closeOn(key, date);
+    if (px !== null) prices[key] = px;
+  }
+  return prices;
+}
+
+// نقطة كل أسبوع منذ أول صفقة حتى اليوم: قيمة المحفظة وأرباحها التراكمية وتكلفة المراكز المفتوحة
+function perfSeries() {
+  if (!state.txs.length) return [];
+  const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
+  const end = today();
+  const dates = [];
+  for (let d = new Date(first + 'T00:00:00Z'); d.toISOString().slice(0, 10) < end; d = new Date(d.getTime() + 7 * 86400000)) {
+    dates.push(d.toISOString().slice(0, 10));
+  }
+  dates.push(end);
+  const out = [];
+  for (const d of dates) {
+    const sub = state.txs.filter(t => t.date <= d);
+    if (!sub.length) continue;
+    const val = ENGINE.valuate({ txs: sub }, pricesAt(d), { method });
+    if (val.missing.length) continue;
+    const PEG = ENGINE.USD_SAR_PEG;
+    const realizedSAR = val.realized.SAR + val.realized.USD * PEG;
+    const incomeSAR = val.income.SAR + val.income.USD * PEG;
+    out.push({ date: d, value: val.valueSAR, cost: val.costSAR, gain: val.unrealizedSAR + realizedSAR + incomeSAR });
+  }
+  return out;
+}
+
+// تاريخ بداية الفترة، أو null للكل
+function periodStart(p, end) {
+  if (p === 'ALL') return null;
+  if (p === 'YTD') return end.slice(0, 4) + '-01-01';
+  const d = new Date(end + 'T00:00:00Z');
+  if (p === '1M') d.setUTCMonth(d.getUTCMonth() - 1);
+  else if (p === '3M') d.setUTCMonth(d.getUTCMonth() - 3);
+  else if (p === '6M') d.setUTCMonth(d.getUTCMonth() - 6);
+  else if (p === '1Y') d.setUTCFullYear(d.getUTCFullYear() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function lineSvg(points) {
+  const W = 600, H = 200, padL = 50, padR = 10, padT = 10, padB = 25;
+  const t0 = new Date(points[0].date).getTime(), t1 = new Date(points[points.length - 1].date).getTime();
+  const ys = points.map(p => p.y);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const span = maxY - minY || 1;
+  const X = p => padL + (t1 === t0 ? 0 : (new Date(p.date).getTime() - t0) / (t1 - t0)) * (W - padL - padR);
+  const Y = p => padT + (1 - (p.y - minY) / span) * (H - padT - padB);
+  const path = points.map((p, i) => `${i ? 'L' : 'M'}${X(p).toFixed(1)},${Y(p).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">
+    <text x="4" y="${padT + 10}" font-size="11" fill="#8a94a6">${num(maxY)}</text>
+    <text x="4" y="${H - padB}" font-size="11" fill="#8a94a6">${num(minY)}</text>
+    <text x="${padL}" y="${H - 6}" font-size="11" fill="#8a94a6">${points[0].date}</text>
+    <text x="${W - padR}" y="${H - 6}" font-size="11" fill="#8a94a6" text-anchor="end">${points[points.length - 1].date}</text>
+    <path d="${path}" fill="none" stroke="#4f8cff" stroke-width="2"/></svg>`;
+}
+
+function renderPerf(v, label) {
+  const btns = PERF_PERIODS.map(([k, t]) =>
+    `<button class="${k === perfPeriod ? '' : 'ghost'}" style="margin:2px" onclick="setPerfPeriod('${k}')">${t}</button>`).join('');
+  const series = perfSeries();
+  if (series.length < 2) {
+    $('perf').innerHTML = `<div>${btns}</div><p class="empty">يحتاج العرض صفقات وأسعاراً تاريخية كافية</p>`;
+    return;
+  }
+  const endP = series[series.length - 1];
+  const sDate = periodStart(perfPeriod, endP.date);
+  let startP = series[0];
+  if (sDate) for (const p of series) if (p.date <= sDate) startP = p;
+  const pts = series.filter(p => p.date >= startP.date);
+  const gain = endP.gain - startP.gain;
+  const pct = startP.cost > 0 ? (gain / startP.cost) * 100 : null;
+  $('perf').innerHTML = `
+    <div>${btns}</div>
+    <div class="cards" style="margin:10px 0">
+      <div class="card"><small>الربح في الفترة</small><b class="${cls(gain)}">${signed(v(gain))}</b><em>${label}</em></div>
+      <div class="card"><small>نسبة الربح في الفترة</small><b class="${cls(pct)}">${pct === null ? '—' : signed(pct, 2) + '%'}</b><em>من تكلفة بداية الفترة</em></div>
+      <div class="card"><small>القيمة الحالية</small><b>${num(v(endP.value))}</b><em>${label}</em></div>
+    </div>
+    ${pts.length > 1 ? lineSvg(pts.map(p => ({ date: p.date, y: v(p.value) }))) : '<p class="empty">لا تكفي البيانات لرسم هذه الفترة</p>'}
+    <p class="empty" style="font-size:12px">يُحسب كل أسبوع من أول صفقة. النسبة تقريبية: الصفقات الجديدة داخل الفترة لا تُحسب ربحاً.</p>`;
+}
+
+// ----- نهاية التوزيع والأداء -----
 const row = (h, v) => `<div class="line"><span><b>${esc(h.symbol)}</b> ${esc(h.name)}</span><span><b class="${cls(h.pnlPct)}">${signed(h.pnlPct, 2)}%</b> · <span class="${cls(h.unrealized)}">${signed(v(h.unrealized))}</span></span></div>`;
 
 const TYPE_LABEL = { stock: 'سهم سعودي', us_stock: 'سهم أمريكي', fund: 'صندوق', sukuk: 'صكوك', crypto: 'عملة رقمية', cash: 'نقد', other: 'أخرى' };
@@ -995,7 +1321,7 @@ function renderAssets(c, v, label) {
   if (!c.holdings.length) { $('assets').innerHTML = '<tr><td class="empty">لا توجد أصول. أضف عملية شراء من تبويب الصفقات.</td></tr>'; return; }
   const pctCell = p => p === null ? '—' : `<span class="${cls(p)}">${signed(p, 2)}%</span>`;
   $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>نسبة الربح</th><th>نسبة التوزيعات</th><th>الإجمالي</th><th>إجمالي التكلفة (${label})</th><th>متوسط التكلفة للسهم</th><th>القيمة الحالية (${label})</th><th>الوزن في المحفظة</th></tr>` +
-    c.holdings.map(h => `<tr>
+    c.holdings.map(h => `<tr onclick="openAsset('${h.symbol}')" style="cursor:pointer">
       <td><b>${esc(h.name)}</b><br><small>${esc(h.symbol)}</small></td>
       <td>${esc(TYPE_LABEL[h.type] || h.type)}</td>
       <td>${num(h.qty, 0)}</td>
