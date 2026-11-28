@@ -719,7 +719,8 @@ function benchmarkReturn() {
   if (!state.txs.length || !histStore[BENCH]) return null;
   const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
   const h = histStore[BENCH];
-  const start = closeOn(BENCH, first);
+  // إن كانت بيانات المؤشر تبدأ بعد أول صفقة، نستخدم أول إغلاق متاح
+  const start = closeOn(BENCH, first) ?? (h.closes.length ? h.closes[0] : null);
   const end = h.closes[h.closes.length - 1];
   if (!start || !end) return null;
   return (end / start - 1) * 100;
