@@ -608,9 +608,13 @@ function deleteTx(id) {
 }
 
 /* ----- اللقطات الربعية والسنوية ----- */
+// صفقة لها أثر فعلي (كمية أو مبلغ أو نسبة)، وليست صفقة صفرية
+// الصفقة الفعلية هي التي تغيّر المركز (شراء أو بيع أو منحة أو تجزئة)، لا التوزيعات وحدها
+const isRealTx = t => (t.qty > 0) || (t.ratio > 0);
 function ensureSnapshots() {
+  skippedSnaps = [];
   // تنظيف: إزالة لقطات سابقة لا توجد قبلها أي صفقة
-  state.snapshots = state.snapshots.filter(s => state.txs.some(t => t.date <= s.date));
+  state.snapshots = state.snapshots.filter(s => state.txs.some(t => isRealTx(t) && t.date <= s.date));
   // لقطة لكل ربع انتهى وله صفقات، بسعر تاريخي إن وُجد، وإلا تُعلَّم بغياب السعر
   if (!state.txs.length) return;
   const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
@@ -619,10 +623,11 @@ function ensureSnapshots() {
   while (q < now) {
     // لا تُنشأ لقطة دون أسعار تاريخية لذلك الربع، حتى لا تظهر قيمة صفرية مضللة
     // لا لقطة قبل أول صفقة، ولا لقطة في فترة لا توجد فيها أي صفقة مسجلة
-    const hasTxBy = state.txs.some(t => t.date <= q);
+    const hasTxBy = state.txs.some(t => isRealTx(t) && t.date <= q);
     if (hasTxBy && !state.snapshots.some(s => s.date === q) && historicalPrices[q]) {
       const snap = ENGINE.snapshotAt(state.txs, q, { [q]: historicalPrices[q] }, { method });
       // لا تُحفظ لقطة ناقصة الأسعار، لأنها ستبقى خاطئة إلى الأبد
+      if (snap.missing.length > 0) skippedSnaps.push({ date: q, missing: snap.missing });
       if (snap.missing.length === 0) {
         state.snapshots.push({ ...snap, kind: q.endsWith('-12-31') ? 'annual' : 'quarterly', locked: q.slice(0, 4) < now.slice(0, 4) });
       }
@@ -638,7 +643,8 @@ function ensureSnapshots() {
 let historicalPrices = {};
 const HIST_KEY = 'portfolio_hist_v1';
 let histStore = {};
-let histStatus = 'السلسلة التاريخية: جارٍ الجلب...';   // { KEY: { fetched: 'YYYY-MM-DD', dates: [], closes: [] } }
+let histStatus = 'السلسلة التاريخية: جارٍ الجلب...';
+let skippedSnaps = [];   // { KEY: { fetched: 'YYYY-MM-DD', dates: [], closes: [] } }
 const BENCH = 'TASI';  // مؤشر المقارنة
 
 function loadHist() {
@@ -680,6 +686,7 @@ async function refreshHistory() {
   buildHistoricalPrices();
   const snaps = state.snapshots.length;
   histStatus += ` | لقطات: ${snaps}`;
+  if (skippedSnaps.length) histStatus += ` | متخطاة: ${skippedSnaps.length} (ينقصها سعر: ${[...new Set(skippedSnaps.flatMap(s => s.missing))].join('، ')})`;
   render();
 }
 
@@ -716,7 +723,7 @@ function buildHistoricalPrices() {
 
 // أداء تاسي من أول صفقة حتى آخر إغلاق، بالنسبة المئوية
 function benchmarkReturn() {
-  if (!state.txs.length || !histStore[BENCH]) return null;
+  if (!state.txs.length || !histStore[BENCH] || histStore[BENCH].closes.length < 2) return null;
   const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
   const h = histStore[BENCH];
   // إن كانت بيانات المؤشر تبدأ بعد أول صفقة، نستخدم أول إغلاق متاح
