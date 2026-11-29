@@ -94,6 +94,35 @@ main section>.card{margin-bottom:8px}
 #perf>.chart-wrap{grid-column:2;grid-row:2/span 2;margin:0}
 #perf>p{grid-column:1/-1;margin:0}
 @media(max-width:760px){#perf{grid-template-columns:1fr}#perf>.cards,#perf>.chart-wrap{grid-column:1;grid-row:auto}}
+
+/* الشارات الملونة للنسب، والرسوم الصغيرة، والتوقعات المكثفة */
+.badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-family:"IBM Plex Mono",monospace;direction:ltr;background:#1A1A24;color:var(--mute)}
+.badge.pos{background:rgba(0,224,138,.14);color:var(--pos)}
+.badge.neg{background:rgba(255,59,92,.14);color:var(--neg)}
+.chart-sm{max-width:520px;margin-top:4px}
+.chart-sm svg{max-height:140px}
+.fc{display:block}
+.fc-table{width:auto;font-size:12px}
+.fc-table th,.fc-table td{padding:2px 4px}
+.fc-table input{width:78px;padding:3px 5px;font-size:12px;text-align:center}
+.fc-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.fc-foot label{display:flex;gap:6px;align-items:center;color:var(--mute);font-size:11px}
+.fc-foot label input{width:auto;padding:3px 6px}
+.fc-foot small{color:var(--mute);font-size:11px}
+.tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.fc-cmp{margin-top:8px}
+.fc-cmp summary{cursor:pointer;color:var(--mute);font-size:12px;padding:4px 0}
+.mini th,.mini td{padding:3px 6px;font-size:12px}
+.fin-row{align-items:center;padding:3px 0}
+.fin-val{display:flex;gap:8px;align-items:center;justify-content:flex-start}
+.fin-val b{font-family:"IBM Plex Mono",monospace;font-weight:500;direction:ltr}
+.claim-form{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.claim-form select,.claim-form input{width:auto;min-width:120px}
+.claim-form input[name=fnote]{flex:1;min-width:150px}
+.claim-form input[name=ftol]{min-width:70px;width:80px}
+.claim-sum{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin:4px 0 8px}
+.claim-sum b{display:inline;margin:0;font-size:13px;font-family:"IBM Plex Mono",monospace;font-weight:600;color:var(--txt)}
+.claim-sum .pos{color:var(--pos)} .claim-sum .neg{color:var(--neg)}
 </style>
 </head>
 <body>
@@ -574,10 +603,10 @@ function load() {
       txs: d.txs, snapshots: d.snapshots || [],
       targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
       financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-      settings: d.settings || {}
+      claims: d.claims || {}, settings: d.settings || {}
     };
   } catch (_) { /* بيانات تالفة: نبدأ من جديد دون انهيار */ }
-  return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {}, meta: {}, forecasts: {}, settings: {} };
+  return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {}, meta: {}, forecasts: {}, claims: {}, settings: {} };
 }
 function save() {
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
@@ -1199,9 +1228,9 @@ function renderFinSection(sym) {
     ? items.map(([k, name]) => {
         const x = finGet(sym, type, key, stmt, k);
         const y = finYoY(sym, type, key, stmt, k);
-        return `<div class="line" style="align-items:flex-start">
+        return `<div class="line fin-row">
           <span>${name}</span>
-          <span style="text-align:left"><b>${finFmt(k, x)}</b><br><small class="${cls(y)}">${y === null ? '' : signed(y, 2) + '%'}</small></span>
+          <span class="fin-val"><b>${finFmt(k, x)}</b><span class="badge ${cls(y)}">${y === null ? '—' : signed(y, 2) + '%'}</span></span>
         </div>`;
       }).join('')
     : '<p class="empty">لا توجد بيانات لهذه الفترة بعد. أدخلها من النموذج أدناه.</p>';
@@ -1332,7 +1361,7 @@ function finCharts(sym) {
   const charts = [['rev', 'income', 'الإيرادات'], ['net', 'income', 'صافي الربح'], ['debt', 'balance', 'إجمالي الديون']];
   return charts.map(([k, stmt, name]) => {
     const pts = years.map(y => ({ date: `${y}-01-01`, y: finGet(sym, 'annual', y, stmt, k) })).filter(p => p.y !== null);
-    return `<div style="margin-bottom:12px"><small>${name}</small>${pts.length > 1 ? lineSvg(pts) : '<p class="empty">يحتاج رسم الاتجاه سنتين على الأقل</p>'}</div>`;
+    return `<div style="margin-bottom:12px"><small>${name}</small>${pts.length > 1 ? `<div class="chart-wrap chart-sm">${lineSvg(pts)}</div>` : '<p class="empty">يحتاج رسم الاتجاه سنتين على الأقل</p>'}</div>`;
   }).join('');
 }
 
@@ -1356,81 +1385,111 @@ function exportFinCsv(sym) {
   a.click();
 }
 
-// ----- التوقعات: نسخ متعددة، ومقارنة الجديد بالسابق والفعلي -----
-function forecastYears() {
+// ----- التوقعات: سجل توقعات يُسجَّل مرة واحدة، ويتحقق تلقائياً من البيانات الفعلية -----
+const CLAIM_TOL = 5; // هامش السماح الافتراضي بالنسبة المئوية
+
+function claimPeriods() {
   const y0 = Number(today().slice(0, 4));
-  return [1, 2, 3, 4, 5].map(i => String(y0 + i));
+  const out = [];
+  for (let y = y0; y <= y0 + 3; y++) out.push({ key: String(y), type: 'annual', label: `سنة ${y}` });
+  for (let y = y0; y <= y0 + 1; y++) for (let q = 1; q <= 4; q++) out.push({ key: `${y}-Q${q}`, type: 'quarterly', label: `Q${q} ${y}` });
+  return out;
 }
 
-function saveForecast(sym, form) {
-  const years = {};
-  for (const y of forecastYears()) {
-    for (const [k] of FC_ITEMS) {
-      const x = parseFloat(form[`${y}__${k}`].value);
-      if (!isNaN(x)) (years[y] = years[y] || {})[k] = x;
+function claimsOf(sym) { return (state.claims && state.claims[sym]) || []; }
+
+// ينقل آخر نسخة من النظام القديم إلى السجل الجديد مرة واحدة فقط، ولا يحذف القديم
+function migrateForecasts(sym) {
+  if (claimsOf(sym).length) return;
+  const list = (state.forecasts || {})[sym];
+  if (!list || !list.length) return;
+  const latest = list[list.length - 1];
+  const out = [];
+  for (const y of Object.keys(latest.years)) {
+    for (const [k, v] of Object.entries(latest.years[y])) {
+      out.push({ id: Date.now() + out.length, item: k, period: y, type: 'annual', value: v, tol: CLAIM_TOL, recordedAt: latest.savedAt, note: 'منقول من النظام القديم' });
     }
   }
-  if (!Object.keys(years).length) { alert('أدخل توقعاً واحداً على الأقل'); return; }
-  state.forecasts = state.forecasts || {};
-  const list = state.forecasts[sym] = state.forecasts[sym] || [];
-  list.push({ savedAt: today(), reviewDate: form.reviewDate.value || null, years });
+  if (!out.length) return;
+  state.claims = state.claims || {};
+  state.claims[sym] = out;
+  save();
+}
+
+function saveClaim(sym, form) {
+  const itemKey = form.elements.fitem.value;
+  const [period, type] = form.elements.fperiod.value.split('|');
+  const value = parseFloat(form.elements.fvalue.value);
+  const tolRaw = parseFloat(form.elements.ftol.value);
+  if (!FC_ITEMS.some(([k]) => k === itemKey) || isNaN(value)) { alert('أدخل القيمة المتوقعة'); return; }
+  state.claims = state.claims || {};
+  const list = state.claims[sym] = state.claims[sym] || [];
+  list.push({
+    id: Date.now(), item: itemKey, period, type, value,
+    tol: isNaN(tolRaw) || tolRaw < 0 ? CLAIM_TOL : tolRaw,
+    recordedAt: today(), note: form.elements.fnote.value.trim()
+  });
   save();
   render();
 }
 
-function delForecastVersion(sym, idx) {
-  if (!confirm('حذف هذه النسخة من التوقعات؟')) return;
-  state.forecasts[sym].splice(idx, 1);
-  if (!state.forecasts[sym].length) delete state.forecasts[sym];
+function delClaim(sym, id) {
+  if (!confirm('حذف هذا التوقع؟')) return;
+  state.claims[sym] = state.claims[sym].filter(c => c.id !== id);
+  if (!state.claims[sym].length) delete state.claims[sym];
   save();
   render();
+}
+
+// الحالة: انتظار إذا لم تتوفر القيمة الفعلية، وتحقق إذا كان الفرق ضمن الهامش، وإلا لم يتحقق
+function claimStatus(sym, c) {
+  const def = FC_ITEMS.find(([k]) => k === c.item);
+  const actual = finGet(sym, c.type, c.period, def[2], def[3]);
+  if (actual === null || actual === undefined) return { actual: null, diff: null, st: 'pending', def };
+  const diff = c.value === 0 ? null : ((actual - c.value) / Math.abs(c.value)) * 100;
+  const hit = Math.abs(actual - c.value) <= Math.abs(c.value) * (c.tol / 100);
+  return { actual, diff, st: hit ? 'hit' : 'miss', def };
 }
 
 function renderForecastSection(sym) {
-  const list = (state.forecasts || {})[sym] || [];
-  const latest = list[list.length - 1];
-  const prev = list.length > 1 ? list[list.length - 2] : null;
-  const years = forecastYears();
-  const v0 = (ver, y, k) => ver && ver.years[y] && ver.years[y][k] !== undefined ? ver.years[y][k] : null;
-
-  const form = `<form class="addnote" onsubmit="event.preventDefault(); saveForecast('${sym}', this)">
-      <table>
-        <tr><th>البند</th>${years.map(y => `<th>${y}</th>`).join('')}</tr>
-        ${FC_ITEMS.map(([k, name]) => `<tr><td>${name}</td>${years.map(y => {
-          const cur = v0(latest, y, k);
-          return `<td><input name="${y}__${k}" type="number" step="any" value="" placeholder="${cur === null ? '' : cur}" style="width:110px"></td>`;
-        }).join('')}</tr>`).join('')}
-      </table>
-      <label>تاريخ مراجعة التوقعات <input name="reviewDate" type="date"></label>
-      <small class="empty">كل حفظ يضيف نسخة جديدة وتبقى النسخ السابقة. الخانة الفارغة تبقى كما هي، وتُعرض القيمة الحالية داخلها تلميحاً.</small>
-      <button type="submit">حفظ نسخة جديدة من التوقعات</button>
+  migrateForecasts(sym);
+  const itemOpts = FC_ITEMS.map(([k, name]) => `<option value="${k}">${name}</option>`).join('');
+  const periodOpts = claimPeriods().map(p => `<option value="${p.key}|${p.type}">${p.label}</option>`).join('');
+  const form = `<form class="claim-form" onsubmit="event.preventDefault(); saveClaim('${sym}', this)">
+      <select name="fitem">${itemOpts}</select>
+      <select name="fperiod">${periodOpts}</select>
+      <input name="fvalue" type="number" step="any" placeholder="القيمة المتوقعة" required>
+      <input name="ftol" type="number" step="any" min="0" value="${CLAIM_TOL}" title="هامش السماح بالنسبة %">
+      <input name="fnote" placeholder="ملاحظة (اختياري)">
+      <button type="submit">سجّل التوقع</button>
     </form>`;
 
-  let compare = '<p class="empty">أدخل توقعاتك لتظهر المقارنة هنا.</p>';
-  if (latest) {
-    const rows = [];
-    for (const y of Object.keys(latest.years).sort()) {
-      for (const [k, name, stmt, fk] of FC_ITEMS) {
-        const nw = v0(latest, y, k), old = v0(prev, y, k), act = finGet(sym, 'annual', y, stmt, fk);
-        if (nw === null && act === null) continue;
-        const diff = act !== null && nw !== null ? act - nw : null;
-        rows.push(`<tr><td>${name}</td><td>${y}</td><td>${nw === null ? '—' : finFmt(k, nw)}</td>
-          <td>${old === null ? '—' : finFmt(k, old)}</td><td>${act === null ? '—' : finFmt(fk, act)}</td>
-          <td class="${cls(diff)}">${diff === null ? '—' : finFmt(k, diff)}</td></tr>`);
-      }
-    }
-    compare = rows.length
-      ? `<table><tr><th>البند</th><th>السنة</th><th>توقعي الحالي</th><th>توقعي السابق</th><th>الفعلي</th><th>الفرق (الفعلي − الحالي)</th></tr>${rows.join('')}</table>`
-      : '<p class="empty">لا توجد بيانات فعلية بعد لهذه السنوات للمقارنة.</p>';
-  }
+  const list = claimsOf(sym);
+  let hit = 0, miss = 0, pend = 0;
+  const rows = list.slice().sort((a, b) => a.period.localeCompare(b.period)).map(c => {
+    const s = claimStatus(sym, c);
+    if (s.st === 'hit') hit++; else if (s.st === 'miss') miss++; else pend++;
+    const badge = s.st === 'hit' ? '<span class="badge pos">تحقق</span>'
+      : s.st === 'miss' ? '<span class="badge neg">لم يتحقق</span>' : '<span class="badge">بانتظار</span>';
+    return `<tr>
+      <td>${s.def[1]}</td><td>${c.period}</td><td>${finFmt(c.item, c.value)}</td>
+      <td>${s.actual === null ? '—' : finFmt(c.item, s.actual)}</td>
+      <td>${s.diff === null ? '—' : `<span class="badge">${signed(s.diff, 1)}%</span>`}</td>
+      <td>${badge}</td>
+      <td><small>${esc(c.note)}</small> <small class="empty">${esc(c.recordedAt)}</small></td>
+      <td><button class="red" style="padding:1px 6px;font-size:11px" onclick="delClaim('${sym}', ${c.id})">حذف</button></td>
+    </tr>`;
+  }).join('');
 
-  const versions = list.length
-    ? `<small class="empty">عدد النسخ المحفوظة: ${list.length}</small>
-       <div style="margin-top:6px">${list.map((ver, i) => `<span class="tag">${esc(ver.savedAt)}${ver.reviewDate ? ' · مراجعة ' + esc(ver.reviewDate) : ''}</span>
-         <button class="red" onclick="delForecastVersion('${sym}', ${i})">حذف</button>`).join(' ')}</div>`
+  const judged = hit + miss;
+  const summary = list.length
+    ? `<div class="claim-sum"><span>تحقق: <b class="pos">${hit}</b></span><span>لم يتحقق: <b class="neg">${miss}</b></span><span>بانتظار: <b>${pend}</b></span>
+       ${judged ? `<span>نسبة الدقة: <b>${Math.round((hit / judged) * 100)}%</b></span>` : ''}</div>`
     : '';
-
-  return `${form}${versions}<div class="wrap" style="margin-top:12px">${compare}</div>`;
+  const table = list.length
+    ? `<div class="wrap"><table class="mini"><tr><th>البند</th><th>الفترة</th><th>توقعي</th><th>الفعلي</th><th>الفرق</th><th>الحالة</th><th>ملاحظة / تاريخ التسجيل</th><th></th></tr>${rows}</table></div>`
+    : '<p class="empty">لم تسجّل توقعات بعد. سجّل كل توقع مرة واحدة، والنظام يتحقق منه تلقائياً عند توفر البيانات الفعلية.</p>';
+  return `${form}${summary}${table}`;
 }
 
 // ----- صفحة الأصل -----
@@ -1452,7 +1511,7 @@ function renderDetail(c, v, label) {
 
   const yr = sliceYear(sym);
   const chart = yr.length > 1
-    ? lineSvg(yr.map(p => ({ date: p.date, y: p.y })))
+    ? `<div class="chart-wrap chart-sm">${lineSvg(yr.map(p => ({ date: p.date, y: p.y })))}</div>`
     : '<p class="empty">لا توجد سلسلة تاريخية كافية لرسم الأداء</p>';
 
   const trend = (x, base) => x === null || base === null ? '—' : (x >= base ? '<span class="pos">فوق</span>' : '<span class="neg">تحت</span>');
@@ -1666,7 +1725,7 @@ function bind() {
         txs: d.txs, snapshots: Array.isArray(d.snapshots) ? d.snapshots : [],
         targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
         financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-        settings: d.settings || {}
+        claims: d.claims || {}, settings: d.settings || {}
       };
       save(); render();
     } catch (_) { alert('ملف غير صالح'); }
