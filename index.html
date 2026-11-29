@@ -133,7 +133,8 @@ form.tx label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-
         <label>الكمية <input name="qty" type="number" step="any" min="0"></label>
         <label>السعر / المبلغ <input name="price" type="number" step="any" min="0"></label>
         <label>العمولة <input name="fee" type="number" step="any" min="0" value="0"></label>
-        <button type="submit">إضافة</button>
+        <button type="submit" id="tx-submit">إضافة</button>
+        <button type="button" id="tx-cancel" class="ghost" hidden>إلغاء التعديل</button>
       </form>
     </div>
     <div class="card wrap"><table id="txs"></table></div>
@@ -618,6 +619,90 @@ function addTx(t) {
   refreshPrices();
   return null;
 }
+// ----- تعديل الصفقة وملاحظاتها -----
+let editingId = null;   // رقم الصفقة الجاري تعديلها، أو null للإضافة
+let openMemoId = null;  // الصفقة التي تفتح نموذج ملاحظاتها
+
+function startEdit(id) {
+  const t = state.txs.find(x => x.id === id);
+  if (!t) return;
+  editingId = id;
+  view = 'txs';
+  render();
+  const f = $('txform');
+  f.side.value = t.side;
+  f.date.value = t.date;
+  f.symbol.value = t.symbol || '';
+  f.name.value = t.name || '';
+  f.type.value = t.type || 'stock';
+  f.currency.value = t.currency;
+  if (t.side === 'split' || t.side === 'bonus') { f.qty.value = t.ratio; f.price.value = ''; }
+  else if (t.side === 'dividend' || t.side === 'deposit' || t.side === 'withdraw') { f.qty.value = ''; f.price.value = t.amount; }
+  else { f.qty.value = t.qty; f.price.value = t.price; }
+  f.fee.value = t.fee || 0;
+  $('tx-submit').textContent = 'حفظ التعديل';
+  $('tx-cancel').hidden = false;
+  f.scrollIntoView({ behavior: 'smooth' });
+}
+
+function cancelEdit() {
+  editingId = null;
+  const f = $('txform');
+  f.reset();
+  f.date.value = today();
+  $('tx-submit').textContent = 'إضافة';
+  $('tx-cancel').hidden = true;
+}
+
+function replaceTx(id, t) {
+  const old = state.txs.find(x => x.id === id);
+  if (!old) return 'العملية غير موجودة';
+  t.id = id;
+  if (old.memo) t.memo = old.memo; // الملاحظات تبقى عند تعديل البيانات
+  const errs = ENGINE.validateTx(t);
+  if (errs.length) return errs[0];
+  const next = state.txs.map(x => x.id === id ? t : x);
+  const check = ENGINE.replay(next, { method });
+  if (check.errors.length) return check.errors[0].msg;
+  state.txs = next;
+  save();
+  render();
+  refreshPrices();
+  return null;
+}
+
+function toggleMemo(id) {
+  openMemoId = openMemoId === id ? null : id;
+  render();
+}
+
+function saveMemo(id, form) {
+  const t = state.txs.find(x => x.id === id);
+  if (!t) return;
+  t.memo = {
+    reason: form.reason.value.trim(),
+    expect: form.expect.value.trim(),
+    target: form.target.value ? +form.target.value : null,
+    after: form.after.value.trim(),
+    updated: today(),
+  };
+  save();
+  openMemoId = null;
+  render();
+}
+
+function memoForm(t) {
+  const m = t.memo || {};
+  return `<form class="addnote" onsubmit="event.preventDefault(); saveMemo(${t.id}, this)">
+      <label>لماذا اشتريت / بعت؟<textarea name="reason" rows="2">${esc(m.reason || '')}</textarea></label>
+      <label>توقعاتي وقت الصفقة<textarea name="expect" rows="2">${esc(m.expect || '')}</textarea></label>
+      <label>السعر المستهدف وقت الشراء<input name="target" type="number" step="any" min="0" value="${m.target ?? ''}"></label>
+      <label>ما الذي تغير بعد الصفقة؟<textarea name="after" rows="2">${esc(m.after || '')}</textarea></label>
+      <small>آخر تعديل للملاحظات: ${esc(m.updated || '—')}</small>
+      <button type="submit">حفظ الملاحظات</button>
+    </form>`;
+}
+
 function deleteTx(id) {
   if (!confirm('حذف هذه العملية؟ سيُعاد حساب المحفظة كلها.')) return;
   const next = state.txs.filter(t => t.id !== id);
@@ -1148,6 +1233,7 @@ function renderDetail(c, v, label) {
 /* ----- الأحداث ----- */
 function bind() {
   document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; render(); });
+  $('tx-cancel').onclick = cancelEdit;
   $('cur').onclick = () => { currency = currency === 'SAR' ? 'USD' : 'SAR'; render(); };
   $('meth').onchange = e => { method = e.target.value; render(); };
   $('txform').onsubmit = e => {
@@ -1174,6 +1260,12 @@ function bind() {
     if (side === 'split' || side === 'bonus') {
       t.ratio = +f.qty.value;
       delete t.price; delete t.qty;
+    }
+    if (editingId !== null) {
+      const err = replaceTx(editingId, t);
+      if (err) { alert(err); return; }
+      cancelEdit();
+      return;
     }
     const err = addTx(t);
     if (err) { alert(err); return; }
@@ -1437,8 +1529,12 @@ function renderTxs(v, label) {
       <td>${t.price !== undefined ? num(t.price) : (t.amount !== undefined ? num(t.amount) : '—')}</td>
       <td>${num(t.fee || 0)}</td>
       <td>${esc(t.currency)}</td>
-      <td><button class="red" onclick="deleteTx(${t.id})">حذف</button></td>
-    </tr>`).join('');
+      <td class="tools">
+        <button class="ghost" onclick="startEdit(${t.id})">تعديل</button>
+        <button class="ghost" onclick="toggleMemo(${t.id})">ملاحظات${t.memo ? ' ●' : ''}</button>
+        <button class="red" onclick="deleteTx(${t.id})">حذف</button>
+      </td>
+    </tr>${openMemoId === t.id ? `<tr><td colspan="8">${memoForm(t)}</td></tr>` : ''}`).join('');
 }
 
 function renderSnaps(v, label) {
