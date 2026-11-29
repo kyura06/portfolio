@@ -137,6 +137,13 @@ main section>.card{margin-bottom:8px}
 .bar{display:inline-block;width:110px;height:6px;background:#1A1A24;border-radius:4px;overflow:hidden;vertical-align:middle}
 .bar i{display:block;height:100%;border-radius:4px}
 @media(max-width:760px){.ent-cols{grid-template-columns:1fr}}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.grid3 .card{margin:0}
+@media(max-width:900px){.grid3{grid-template-columns:1fr}}
+.ins{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+.ins h4{margin:0 0 4px;font-size:12px;color:var(--mute);font-weight:600}
+.ins-col{min-width:0}
+@media(max-width:760px){.ins{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -172,16 +179,17 @@ main section>.card{margin-bottom:8px}
     <div id="summary-missing"></div>
     <div class="cards" id="cards"></div>
     <div class="card"><h3>أداء المحفظة</h3><div id="perf"></div></div>
+    <div class="card"><h3>أداء الأسهم اليوم</h3><div id="dayx"></div></div>
     <div class="grid2">
       <div class="card"><h3>توزيع الشركات</h3><div id="pie"></div></div>
       <div class="card"><h3>التوزيع حسب النوع</h3><div class="alloc" id="alloc"></div>
         <h3 style="margin-top:18px">التوزيع حسب القطاع</h3><div id="sectors"></div></div>
     </div>
-    <div class="grid2">
+    <div class="grid3">
       <div class="card"><h3>أعلى الأرباح غير المحققة</h3><div id="best"></div></div>
       <div class="card"><h3>أعلى الخسائر غير المحققة</h3><div id="worst"></div></div>
+      <div class="card"><h3>أعلى الأصول أداءً (مع التوزيعات)</h3><div id="topTotal"></div></div>
     </div>
-    <div class="card"><h3>أداء اليوم حسب السهم</h3><div id="dayx"></div></div>
     <div class="card"><h3>التنبيهات</h3><div id="alerts"></div></div>
   </section>
   <section data-sec="assets" hidden>
@@ -620,10 +628,10 @@ function load() {
       txs: d.txs, snapshots: d.snapshots || [],
       targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
       financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-      claims: d.claims || {}, settings: d.settings || {}
+      claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}
     };
   } catch (_) { /* بيانات تالفة: نبدأ من جديد دون انهيار */ }
-  return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {}, meta: {}, forecasts: {}, claims: {}, settings: {} };
+  return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {}, meta: {}, forecasts: {}, claims: {}, insights: {}, settings: {} };
 }
 function save() {
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
@@ -1038,9 +1046,45 @@ function renderAnalysis(c, v, label) {
         <input name="tags" placeholder="وسوم مفصولة بفاصلة مثل: نمو، توزيعات">
         <button type="submit">إضافة</button>
       </form>
+      <div class="ins">
+        ${insightBlock(sym, 'projects', 'المشاريع', 'مشروع جديد: توسعة، عقد، إطلاق منتج...')}
+        ${insightBlock(sym, 'factors', 'المؤثرات', 'مؤثر جديد: تغير سعر الفائدة، قرار تنظيمي...')}
+      </div>
     </div>`;
   });
   $('analysis').innerHTML = blocks.join('');
+}
+
+// المشاريع والمؤثرات على الشركة: قائمة نصية بإضافة وحذف
+function insightBlock(sym, kind, title, placeholder) {
+  const list = ((state.insights || {})[sym] || {})[kind] || [];
+  const items = list.slice().sort((a, b) => b.date.localeCompare(a.date)).map(x => `
+    <div class="note"><div><small>${esc(x.date)}</small> <button class="red" style="padding:1px 6px;font-size:11px;margin-inline-start:4px" onclick="delInsight('${sym}', '${kind}', ${x.id})">حذف</button></div>
+      <div>${esc(x.text)}</div></div>`).join('') || '<small class="empty">لا توجد بنود بعد</small>';
+  return `<div class="ins-col"><h4>${title}</h4>${items}
+    <form class="addnote" onsubmit="event.preventDefault(); addInsight('${sym}', '${kind}', this.text.value); this.reset();">
+      <input name="text" placeholder="${placeholder}" required><button type="submit">إضافة</button>
+    </form></div>`;
+}
+
+function addInsight(sym, kind, text) {
+  const t = (text || '').trim();
+  if (!t) return;
+  state.insights = state.insights || {};
+  const entry = state.insights[sym] = state.insights[sym] || { projects: [], factors: [] };
+  entry[kind] = entry[kind] || [];
+  entry[kind].push({ id: Date.now(), text: t, date: today() });
+  save();
+  render();
+}
+
+function delInsight(sym, kind, id) {
+  if (!confirm('حذف هذا البند؟')) return;
+  const entry = (state.insights || {})[sym];
+  if (!entry) return;
+  entry[kind] = (entry[kind] || []).filter(x => x.id !== id);
+  save();
+  render();
 }
 
 /* ----- صفحة الأصل: الأداء والمؤشرات والبيانات المالية ----- */
@@ -1743,7 +1787,7 @@ function bind() {
         txs: d.txs, snapshots: Array.isArray(d.snapshots) ? d.snapshots : [],
         targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
         financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-        claims: d.claims || {}, settings: d.settings || {}
+        claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}
       };
       save(); render();
     } catch (_) { alert('ملف غير صالح'); }
@@ -2000,7 +2044,7 @@ function dayPerf() {
     const bh = b.holdings.find(x => x.symbol === h.symbol);
     const chg = bh ? h.value - bh.value : null;
     const pct = bh && bh.value > 0 ? (chg / bh.value) * 100 : null;
-    return { sym: h.symbol, base: base[h.symbol], baseDate: meta[h.symbol].baseDate, cur: cur[h.symbol], live: meta[h.symbol].live, chg, pct };
+    return { sym: h.symbol, name: h.name, base: base[h.symbol], baseDate: meta[h.symbol].baseDate, cur: cur[h.symbol], live: meta[h.symbol].live, chg, pct };
   });
   return { change, pct: (change / b.valueSAR) * 100, base: b.valueSAR, now: a.valueSAR, detail };
 }
@@ -2028,7 +2072,7 @@ function renderDayBreakdown() {
   const d = dayPerf();
   if (!d) { $('dayx').innerHTML = '<p class="empty">لا توجد أسعار كافية لحساب أداء اليوم</p>'; return; }
   const rows = d.detail.map(r => `<tr>
-      <td>${esc(r.sym)}</td>
+      <td>${esc(r.name || r.sym)}</td>
       <td>${r.base === undefined ? '—' : num(r.base)} <small class="empty">${esc(r.baseDate || '')}</small></td>
       <td>${r.cur === undefined ? '—' : num(r.cur)} <small class="empty">${r.live ? 'حي' : 'إقفال'}</small></td>
       <td>${r.pct === null ? '—' : `<span class="badge ${cls(r.pct)}">${signed(r.pct, 2)}%</span>`}</td>
@@ -2075,6 +2119,10 @@ function renderSummary(c, v, label) {
   const worst = [...top].sort((a, b) => a.pnlPct - b.pnlPct).slice(0, 3);
   $('best').innerHTML = best.length ? best.map(h => row(h, v)).join('') : '<p class="empty">لا توجد أصول بعد</p>';
   $('worst').innerHTML = worst.length ? worst.map(h => row(h, v)).join('') : '';
+  const byTotal = top.filter(h => h.totalPct !== null).sort((a, b) => b.totalPct - a.totalPct).slice(0, 3);
+  $('topTotal').innerHTML = byTotal.length
+    ? byTotal.map(h => `<div class="line"><span><b>${esc(h.name)}</b></span><span><b class="${cls(h.totalPct)}">${signed(h.totalPct, 2)}%</b> <small class="empty">توزيعات ${num(v(h.income))}</small></span></div>`).join('')
+    : '<p class="empty">لا توجد أصول بعد</p>';
 
   const types = {};
   c.holdings.forEach(h => { if (h.value !== null) types[h.type] = (types[h.type] || 0) + h.value; });
