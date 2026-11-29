@@ -867,12 +867,25 @@ function renderAnalysis(c, v, label) {
 
 /* ----- صفحة الأصل: الأداء والمؤشرات والبيانات المالية ----- */
 let detailSym = null;
-const FIN_FIELDS = [
-  ['rev', 'الإيرادات'], ['net', 'صافي الربح'], ['eps', 'ربحية السهم'],
-  ['assets', 'إجمالي الأصول'], ['equity', 'حقوق الملكية'], ['debt', 'إجمالي الديون'], ['dps', 'توزيع للسهم'],
-];
 
-function openAsset(sym) { detailSym = sym; view = 'detail'; render(); window.scrollTo(0, 0); }
+// بنود القوائم المالية، والقيم تُدخل بالمليون (كما في التقرير)
+const FIN_STMTS = {
+  income: { name: 'بيانات الدخل', items: [
+    ['rev', 'إجمالي الإيرادات'], ['cogs', 'تكلفة السلع المباعة'], ['gross', 'الربح الإجمالي'],
+    ['opex', 'مصاريف التشغيل'], ['opinc', 'دخل التشغيل'], ['nonop', 'دخل غير تشغيلي'],
+    ['pretax', 'الدخل قبل الضرائب'], ['tax', 'الضرائب'], ['net', 'صافي الربح'], ['eps', 'ربحية السهم (ريال)'],
+  ] },
+  balance: { name: 'بيان الموازنة', items: [
+    ['assets', 'إجمالي الأصول'], ['liab', 'إجمالي المطلوبات'], ['equity', 'إجمالي حقوق المساهمين'],
+    ['liabeq', 'إجمالي المطلوبات وحقوق المساهمين'], ['debt', 'إجمالي المديونية'], ['netdebt', 'صافي الدين'],
+  ] },
+  cash: { name: 'التدفقات النقدية', items: [
+    ['ops', 'من الأنشطة التشغيلية'], ['inv', 'من الأنشطة الاستثمارية'], ['fin', 'من الأنشطة التمويلية'],
+    ['fcf', 'التدفق النقدي الحر'],
+  ] },
+};
+
+function openAsset(sym) { detailSym = sym; view = 'detail'; finView = { stmt: 'income', type: 'annual', key: null }; render(); window.scrollTo(0, 0); }
 function closeAsset() { view = 'assets'; render(); }
 
 // عائد الأصل منذ تاريخ معين، من السلسلة التاريخية
@@ -932,30 +945,137 @@ function indicators(sym) {
   };
 }
 
-function finPeriods(sym) {
-  return Object.keys((state.financials || {})[sym] || {}).sort().reverse();
+// سلسلة السنة الأخيرة لرسم الأصل
+function sliceYear(sym) {
+  const h = histStore[sym];
+  if (!h) return [];
+  const n = h.closes.length;
+  const out = [];
+  for (let i = Math.max(0, n - 252); i < n; i++) out.push({ date: h.dates[i], y: h.closes[i] });
+  return out;
 }
 
-function addFin(sym, form) {
-  const period = `${form.year.value}-${form.half.value}`;
+/* ---- البيانات المالية: سنوي أو ربع سنوي، ثلاث قوائم ---- */
+let finView = { stmt: 'income', type: 'annual', key: null };
+
+// الفترات: سنوي '2025'، ربع سنوي '2025-Q1'
+function finStore(sym, type) { return ((state.financials || {})[sym] || {})[type] || {}; }
+
+function finKeys(sym, type) { return Object.keys(finStore(sym, type)).sort().reverse(); }
+
+function prevKey(key, type) {
+  if (type === 'annual') return String(Number(key) - 1);
+  const [y, q] = key.split('-Q');
+  return `${Number(y) - 1}-Q${q}`;
+}
+
+function finGet(sym, type, key, stmt, item) {
+  const per = finStore(sym, type)[key];
+  const x = per && per[stmt] ? per[stmt][item] : undefined;
+  return x === undefined ? null : x;
+}
+
+// التغير مقابل نفس الفترة من السنة السابقة
+function finYoY(sym, type, key, stmt, item) {
+  const cur = finGet(sym, type, key, stmt, item);
+  const prev = finGet(sym, type, prevKey(key, type), stmt, item);
+  if (cur === null || prev === null || prev === 0) return null;
+  return ((cur - prev) / Math.abs(prev)) * 100;
+}
+
+function finFmt(item, x) {
+  if (x === null) return '—';
+  if (item === 'eps') return x.toFixed(2);
+  const opts = { maximumFractionDigits: 2, minimumFractionDigits: 2 };
+  return Math.abs(x) >= 1000
+    ? (x / 1000).toLocaleString('en-US', opts) + ' B'
+    : x.toLocaleString('en-US', opts) + ' M';
+}
+
+function setFinView(patch) {
+  Object.assign(finView, patch);
+  if (!('key' in patch)) finView.key = null; // تغيير القائمة أو النوع يعيد الاختيار
+  render();
+}
+
+// يقرأ السنة والربع من النموذج ويجعل الفترة المعروضة هي المكتوبة
+function setFinKeyFromForm(form) {
+  finView.key = finView.type === 'annual' ? form.year.value : `${form.year.value}-Q${form.q ? form.q.value : 4}`;
+  render();
+}
+
+function saveFinPeriod(sym, form) {
+  const type = finView.type, stmt = finView.stmt;
+  const key = type === 'annual' ? form.year.value : `${form.year.value}-Q${form.q.value}`;
   const values = {};
-  for (const [k] of FIN_FIELDS) {
+  for (const [k] of FIN_STMTS[stmt].items) {
     const x = parseFloat(form[k].value);
     if (!isNaN(x)) values[k] = x;
   }
-  if (!Object.keys(values).length) return;
   state.financials = state.financials || {};
   state.financials[sym] = state.financials[sym] || {};
-  state.financials[sym][period] = values;
+  const store = state.financials[sym][type] = state.financials[sym][type] || {};
+  const per = store[key] || {};
+  if (Object.keys(values).length) per[stmt] = values; else delete per[stmt];
+  if (Object.keys(per).length) store[key] = per; else delete store[key];
+  save();
+  finView.key = key;
+  render();
+}
+
+function delFinPeriod(sym, key) {
+  if (!confirm(`حذف بيانات الفترة ${key}؟`)) return;
+  delete state.financials[sym][finView.type][key];
+  finView.key = null;
   save();
   render();
 }
 
-function delFin(sym, period) {
-  if (!confirm(`حذف بيانات الفترة ${period}؟`)) return;
-  delete state.financials[sym][period];
-  save();
-  render();
+function renderFinSection(sym) {
+  const { stmt, type } = finView;
+  const keys = finKeys(sym, type);
+  const key = finView.key || keys[0] || null;
+  const curYear = today().slice(0, 4);
+  const curQ = Math.floor((Number(today().slice(5, 7)) - 1) / 3) + 1;
+  const formYear = key ? key.slice(0, 4) : curYear;
+  const formQ = key && key.includes('-Q') ? key.slice(-1) : String(curQ);
+  const items = FIN_STMTS[stmt].items;
+
+  const tabs = Object.entries(FIN_STMTS).map(([k, s]) =>
+    `<button class="${k === stmt ? '' : 'ghost'}" onclick="setFinView({stmt:'${k}'})">${s.name}</button>`).join('');
+  const typeBtns = [['annual', 'سنوي'], ['quarterly', 'ربع سنوي']].map(([k, t]) =>
+    `<button class="${k === type ? '' : 'ghost'}" onclick="setFinView({type:'${k}'})">${t}</button>`).join('');
+  const chips = keys.map(k => `<button class="${k === key ? '' : 'ghost'}" onclick="setFinView({key:'${k}'})">${k}</button>`).join('');
+
+  const rows = key && keys.includes(key)
+    ? items.map(([k, name]) => {
+        const x = finGet(sym, type, key, stmt, k);
+        const y = finYoY(sym, type, key, stmt, k);
+        return `<div class="line" style="align-items:flex-start">
+          <span>${name}</span>
+          <span style="text-align:left"><b>${finFmt(k, x)}</b><br><small class="${cls(y)}">${y === null ? '' : signed(y, 2) + '%'}</small></span>
+        </div>`;
+      }).join('')
+    : '<p class="empty">لا توجد بيانات لهذه الفترة بعد. أدخلها من النموذج أدناه.</p>';
+
+  const entry = `<form class="tx" onsubmit="event.preventDefault(); saveFinPeriod('${sym}', this)">
+      <label>السنة <input name="year" type="number" min="2000" max="2100" value="${formYear}" required onchange="setFinKeyFromForm(this.form)"></label>
+      ${type === 'quarterly' ? `<label>الربع <select name="q" onchange="setFinKeyFromForm(this.form)">${[1, 2, 3, 4].map(q => `<option value="${q}" ${String(q) === formQ ? 'selected' : ''}>Q${q}</option>`).join('')}</select></label>` : ''}
+      ${items.map(([k, name]) => {
+        const cur = key ? finGet(sym, type, key, stmt, k) : null;
+        return `<label>${name} <input name="${k}" type="number" step="any" value="${cur === null ? '' : cur}"></label>`;
+      }).join('')}
+      <button type="submit">حفظ الفترة</button>
+      ${key && keys.includes(key) ? `<button type="button" class="red" onclick="delFinPeriod('${sym}', '${key}')">حذف الفترة</button>` : ''}
+    </form>`;
+
+  return `
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${tabs}</div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${typeBtns}</div>
+    ${keys.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${chips}</div>` : ''}
+    <div class="card" style="background:var(--bg2, transparent)">${rows}</div>
+    <small class="empty">القيم بالمليون ريال كما في التقرير، والنسبة تقارن بالفترة نفسها من السنة السابقة.</small>
+    <details style="margin-top:10px"><summary>إدخال أو تعديل بيانات الفترة</summary>${entry}</details>`;
 }
 
 function renderDetail(c, v, label) {
@@ -973,7 +1093,7 @@ function renderDetail(c, v, label) {
     return `<div class="card"><small>${name}</small><b class="${cls(r)}">${r === null ? '—' : signed(r, 2) + '%'}</b></div>`;
   }).join('');
 
-  const yr = (ind && ind.count) ? sliceYear(sym) : [];
+  const yr = sliceYear(sym);
   const chart = yr.length > 1
     ? lineSvg(yr.map(p => ({ date: p.date, y: p.y })))
     : '<p class="empty">لا توجد سلسلة تاريخية كافية لرسم الأداء</p>';
@@ -988,23 +1108,6 @@ function renderDetail(c, v, label) {
     <tr><td>أدنى سعر سنة</td><td>${num(ind.lo)}</td><td></td></tr>
     <tr><td>التقلب السنوي</td><td>${ind.vol === null ? '—' : num(ind.vol, 1) + '%'}</td><td></td></tr>
     <tr><td>أقصى تراجع (سنة)</td><td>${num(ind.mdd, 1)}%</td><td></td></tr>` : '<tr><td colspan="3" class="empty">لا توجد بيانات كافية للمؤشرات</td></tr>';
-
-  const periods = finPeriods(sym);
-  const finTable = periods.length ? `
-    <table><tr><th>المؤشر</th>${periods.map(p => `<th>${p} <button class="red" onclick="delFin('${sym}', '${p}')">حذف</button></th>`).join('')}</tr>
-    ${FIN_FIELDS.map(([k, name]) => `<tr><td>${name}</td>${periods.map(p => {
-      const x = state.financials[sym][p][k];
-      return `<td>${x === undefined ? '—' : num(x, 2)}</td>`;
-    }).join('')}</tr>`).join('')}
-    </table>` : '<p class="empty">لم تُدخل بيانات مالية بعد.</p>';
-
-  const finForm = `<form class="tx" onsubmit="event.preventDefault(); addFin('${sym}', this)">
-      <label>السنة <input name="year" type="number" min="2000" max="2100" value="${today().slice(0, 4)}" required></label>
-      <label>النصف <select name="half"><option value="H1">الأول</option><option value="H2">الثاني</option></select></label>
-      ${FIN_FIELDS.map(([k, name]) => `<label>${name} <input name="${k}" type="number" step="any"></label>`).join('')}
-      <button type="submit">حفظ الفترة</button>
-    </form>
-    <small class="empty">أدخل الأرقام كما في التقرير (بالمليون أو كما هي في التقرير)، ويُحفظ كل نصف سنة فقط.</small>`;
 
   $('detail').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
@@ -1021,9 +1124,9 @@ function renderDetail(c, v, label) {
           <div class="line"><span>إجمالي التكلفة</span><span>${num(v(h.cost))}</span></div>
           <div class="line"><span>متوسط التكلفة للسهم</span><span>${num(h.avgCost)}</span></div>
           <div class="line"><span>القيمة الحالية</span><span>${h.value === null ? '—' : num(v(h.value))}</span></div>
-          <div class="line"><span>نسبة الربح</span><span class="${cls(h.pnlPct)}">${signed(h.pnlPct, 2)}%</span></div>
-          <div class="line"><span>نسبة التوزيعات</span><span>${signed(h.incomePct, 2)}%</span></div>
-          <div class="line"><span>الإجمالي</span><span class="${cls(h.totalPct)}">${signed(h.totalPct, 2)}%</span></div>
+          <div class="line"><span>نسبة الربح</span><span class="${cls(h.pnlPct)}">${h.pnlPct === null ? '—' : signed(h.pnlPct, 2) + '%'}</span></div>
+          <div class="line"><span>نسبة التوزيعات</span><span>${h.incomePct === null ? '—' : signed(h.incomePct, 2) + '%'}</span></div>
+          <div class="line"><span>الإجمالي</span><span class="${cls(h.totalPct)}">${h.totalPct === null ? '—' : signed(h.totalPct, 2) + '%'}</span></div>
           <div class="line"><span>الوزن في المحفظة</span><span>${h.weight === null ? '—' : num(h.weight, 1) + '%'}</span></div>`
           : '<p class="empty">لا يوجد مركز مفتوح حالياً (متابعة فقط)</p>'}
         <div class="line"><span>الحالة</span><span>${esc(entry.status)}</span></div>
@@ -1035,25 +1138,11 @@ function renderDetail(c, v, label) {
 
     <div class="card"><h3>الرسم البياني (سنة)</h3>${chart}</div>
 
-    <div class="card"><h3>البيانات المالية (كل نصف سنة)</h3>
-      ${finForm}
-      <div class="wrap" style="margin-top:12px">${finTable}</div>
-    </div>
+    <div class="card"><h3>البيانات المالية</h3>${renderFinSection(sym)}</div>
 
     <div class="card"><h3>الأخبار</h3>
       <p class="empty">قسم الأخبار لم يُفعَّل بعد، ويحتاج تعديلاً في الـ Worker سنتفق عليه في الخطوة القادمة.</p>
     </div>`;
-}
-
-// سلسلة السنة الأخيرة لرسم الأصل
-function sliceYear(sym) {
-  const h = histStore[sym];
-  if (!h) return [];
-  const n = h.closes.length;
-  const from = Math.max(0, n - 252);
-  const out = [];
-  for (let i = from; i < n; i++) out.push({ date: h.dates[i], y: h.closes[i] });
-  return out;
 }
 
 /* ----- الأحداث ----- */
