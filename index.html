@@ -976,9 +976,9 @@ const FIN_STMTS = {
     ['capex', 'النفقات الرأسمالية'], ['fcf', 'التدفق النقدي الحر'], ['div', 'التوزيعات النقدية المدفوعة'],
   ] },
   ratios: { name: 'المؤشرات', items: [
-    ['pe', 'مكرر الربحية P/E'], ['pb', 'مكرر القيمة الدفترية P/B'], ['evebitda', 'EV/EBITDA'],
-    ['roe', 'ROE %'], ['roa', 'ROA %'], ['roic', 'ROIC %'], ['margin', 'هامش الربح %'],
-    ['de', 'الدين إلى حقوق الملكية'], ['divy', 'عائد التوزيعات %'],
+    ['pe', 'مكرر الربحية P/E'], ['pb', 'مكرر القيمة الدفترية P/B'], ['evebitda', 'EV/EBITDA'], ['ebitda', 'EBITDA'],
+    ['roe', 'ROE (%)'], ['roa', 'ROA (%)'], ['roic', 'ROIC (%)'], ['margin', 'هامش الربح (%)'],
+    ['de', 'نسبة الدين إلى حقوق الملكية'], ['divy', 'عائد التوزيعات (%)'],
   ] },
 };
 const RATIO_KEYS = new Set(['pe', 'pb', 'evebitda', 'roe', 'roa', 'roic', 'margin', 'de', 'divy']);
@@ -1524,15 +1524,26 @@ function importFinCsv(file) {
       for (const [stmt, s] of Object.entries(FIN_STMTS)) {
         for (const [k, name] of s.items) nameMap[`${s.name}|${name}`] = [stmt, k];
       }
-      const pending = [], skipped = [];
+      const pending = [], skipped = [], info = [];
+      let blanks = 0;
       rows.slice(1).forEach((r, i) => {
         const [sym, typeName, period, stmtName, itemName, valStr] = cols.map(c => (r[c] ?? '').trim());
+        if (!sym) { skipped.push(i + 2); return; }
+        if (typeName === 'معلومات عامة') { info.push({ sym, item: itemName, val: valStr }); return; }
+        if (valStr === '') { blanks++; return; }
         const type = typeName === 'سنوي' ? 'annual' : typeName === 'ربع سنوي' ? 'quarterly' : null;
         const hit = nameMap[`${stmtName}|${itemName}`];
         const val = parseFloat(valStr);
-        if (!sym || !type || !period || !hit || isNaN(val)) { skipped.push(i + 2); return; }
+        if (!type || !period || !hit || isNaN(val)) { skipped.push(i + 2); return; }
         pending.push({ sym, type, period, stmt: hit[0], key: hit[1], val });
       });
+      state.meta = state.meta || {};
+      for (const x of info) {
+        const m = state.meta[x.sym] = { ...metaOf(x.sym) };
+        if (x.item === 'القطاع' && x.val) m.sector = x.val;
+        if (x.item === 'عدد الأسهم المصدرة' && x.val) m.shares = parseFloat(x.val);
+        if (x.item === 'الاسم' && x.val) m.name = x.val;
+      }
       if (!pending.length) { alert('لم تُقرأ أي قيمة صالحة من الملف.'); return; }
       const syms = [...new Set(pending.map(p => p.sym))];
       if (!confirm(`سيُستورد ${pending.length} قيمة لـ ${syms.length} شركة: ${syms.join('، ')}.\nالأسطر المتخطاة بسبب خطأ: ${skipped.length}${skipped.length ? ' (أرقام الأسطر: ' + skipped.slice(0, 20).join('، ') + ')' : ''}.\nتُحدَّث القيم المذكورة فقط، ولا تُحذف بقية الفترات. هل تريد المتابعة؟`)) return;
@@ -1549,7 +1560,7 @@ function importFinCsv(file) {
         state.meta[s] = { ...metaOf(s), finUpdated: today() };
       }
       save();
-      alert(`تم استيراد ${pending.length} قيمة.`);
+      alert(`تم استيراد ${pending.length} قيمة، والمعلومات العامة لـ ${new Set(info.map(x => x.sym)).size} شركة. الخانات الفارغة: ${blanks}. الأسطر المتخطاة بسبب خطأ: ${skipped.length}.`);
       render();
     } catch (err) {
       alert('تعذر قراءة الملف: ' + err.message);
