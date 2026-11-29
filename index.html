@@ -682,6 +682,7 @@ async function refreshPrices() {
   }
   pricesAsOf = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Riyadh', hour12: false });
   localStorage.setItem(PRICES_KEY, JSON.stringify({ prices, asOf: pricesAsOf }));
+  recordIntraday();
   refreshing = false;
   if (failed.length) console.warn('أسعار لم تُجلب:', failed.join(', '));
   render();
@@ -1974,53 +1975,71 @@ function render() {
   else $('errs').textContent = '';
 }
 
-// أداء اليوم: التغير في قيمة الحيازات الحالية بين آخر إقفالين متاحين لكل سهم
+// أداء اليوم: قيمة الحيازات بالأسعار الحية مقابل الإقفال السابق (آخر يوم تداول قبل اليوم)
 function dayPerf() {
-  const now = {}, prev = {}, rows = [];
-  let lastDate = null;
+  if (!state.txs.length) return null;
+  const todayStr = today();
+  const cur = {}, base = {}, meta = {};
   for (const [sym, h] of Object.entries(histStore)) {
     const n = h.closes.length;
-    if (n < 2) continue;
-    now[sym] = h.closes[n - 1];
-    prev[sym] = h.closes[n - 2];
-    const d = h.dates[n - 1];
-    if (!lastDate || d > lastDate) lastDate = d;
-    rows.push({ sym, lastDate: d, prevDate: h.dates[n - 2], now: h.closes[n - 1], prev: h.closes[n - 2] });
+    if (!n) continue;
+    const lastD = h.dates[n - 1];
+    const baseIdx = lastD < todayStr ? n - 1 : n - 2;
+    if (baseIdx < 0) continue;
+    base[sym] = h.closes[baseIdx];
+    const live = prices[sym];
+    const isLive = live !== undefined && live !== null;
+    cur[sym] = isLive ? live : h.closes[n - 1];
+    meta[sym] = { baseDate: h.dates[baseIdx], live: isLive };
   }
-  if (!state.txs.length || !lastDate) return null;
-  const a = ENGINE.valuate({ txs: state.txs }, now, { method });
-  const b = ENGINE.valuate({ txs: state.txs }, prev, { method });
+  const a = ENGINE.valuate({ txs: state.txs }, cur, { method });
+  const b = ENGINE.valuate({ txs: state.txs }, base, { method });
   if (a.missing.length || b.missing.length || b.valueSAR <= 0) return null;
   const change = a.valueSAR - b.valueSAR;
-  const held = a.holdings.map(h => h.symbol);
-  const detail = rows.filter(r => held.includes(r.sym)).map(r => {
-    const h = a.holdings.find(x => x.symbol === r.sym);
-    const qtyVal = h ? h.value : null;
-    const pct = (r.now / r.prev - 1) * 100;
-    const holdPrev = h && r.now ? (qtyVal / r.now) * r.prev : null;
-    const chg = holdPrev !== null ? qtyVal - holdPrev : null;
-    return { ...r, pct, chg, stale: r.lastDate !== lastDate };
+  const detail = a.holdings.map(h => {
+    const bh = b.holdings.find(x => x.symbol === h.symbol);
+    const chg = bh ? h.value - bh.value : null;
+    const pct = bh && bh.value > 0 ? (chg / bh.value) * 100 : null;
+    return { sym: h.symbol, base: base[h.symbol], baseDate: meta[h.symbol].baseDate, cur: cur[h.symbol], live: meta[h.symbol].live, chg, pct };
   });
-  return { change, pct: (change / b.valueSAR) * 100, lastDate, detail };
+  return { change, pct: (change / b.valueSAR) * 100, base: b.valueSAR, now: a.valueSAR, detail };
+}
+
+// عينات القيمة خلال اليوم، تُسجَّل مع كل تحديث للأسعار (آخر 5 أيام فقط)
+const INTRA_KEY = 'portfolio_intraday_v1';
+function loadIntra() {
+  try { return JSON.parse(localStorage.getItem(INTRA_KEY)) || {}; } catch (_) { return {}; }
+}
+function recordIntraday() {
+  if (!state.txs.length) return;
+  const val = ENGINE.valuate({ txs: state.txs }, prices, { method });
+  if (val.missing.length) return;
+  const d = loadIntra();
+  const k = today();
+  const arr = d[k] || [];
+  arr.push({ t: Date.now(), v: val.valueSAR });
+  if (arr.length > 400) arr.shift();
+  d[k] = arr;
+  Object.keys(d).sort().slice(0, -5).forEach(x => delete d[x]);
+  try { localStorage.setItem(INTRA_KEY, JSON.stringify(d)); } catch (_) { /* التخزين ممتلئ: نتجاوز */ }
 }
 
 function renderDayBreakdown() {
   const d = dayPerf();
-  if (!d) { $('dayx').innerHTML = '<p class="empty">لا توجد أسعار متتالية كافية لحساب أداء اليوم</p>'; return; }
+  if (!d) { $('dayx').innerHTML = '<p class="empty">لا توجد أسعار كافية لحساب أداء اليوم</p>'; return; }
   const rows = d.detail.map(r => `<tr>
-      <td>${esc(r.sym)}</td><td>${num(r.prev)} <small class="empty">${esc(r.prevDate)}</small></td>
-      <td>${num(r.now)} <small class="empty">${esc(r.lastDate)}</small></td>
-      <td><span class="badge ${cls(r.pct)}">${signed(r.pct, 2)}%</span></td>
-      <td>${r.chg === null ? '—' : signed(r.chg)}</td>
-      <td>${r.stale ? '<span class="badge neg">تاريخ مختلف</span>' : '<span class="badge pos">حديث</span>'}</td></tr>`).join('');
-  $('dayx').innerHTML = `<table class="mini"><tr><th>السهم</th><th>الإقفال السابق</th><th>آخر إقفال</th><th>التغير</th><th>أثره (ريال)</th><th>الحالة</th></tr>${rows}</table>
-    <small class="empty">إذا ظهر "تاريخ مختلف" فالسهم لم يُحدَّث لنفس يوم بقية الأسهم، فيُحسب تغيره على فترة غير الفترة الحالية.</small>`;
+      <td>${esc(r.sym)}</td>
+      <td>${r.base === undefined ? '—' : num(r.base)} <small class="empty">${esc(r.baseDate || '')}</small></td>
+      <td>${r.cur === undefined ? '—' : num(r.cur)} <small class="empty">${r.live ? 'حي' : 'إقفال'}</small></td>
+      <td>${r.pct === null ? '—' : `<span class="badge ${cls(r.pct)}">${signed(r.pct, 2)}%</span>`}</td>
+      <td>${r.chg === null ? '—' : signed(r.chg)}</td></tr>`).join('');
+  $('dayx').innerHTML = `<table class="mini"><tr><th>السهم</th><th>الإقفال السابق</th><th>السعر الآن</th><th>التغير</th><th>أثره (ريال)</th></tr>${rows}</table>`;
 }
 
 function dayCard(v, label) {
   const d = dayPerf();
-  if (!d) return ['أداء اليوم', '—', 'يحتاج سعرين متتاليين لكل سهم'];
-  return ['أداء اليوم', signed(v(d.change)), `${signed(d.pct, 2)}% · ${d.lastDate}`, cls(d.change)];
+  if (!d) return ['أداء اليوم', '—', 'يحتاج أسعاراً سابقة لكل سهم'];
+  return ['أداء اليوم', signed(v(d.change)), `${signed(d.pct, 2)}% منذ الإقفال السابق`, cls(d.change)];
 }
 
 function renderSummary(c, v, label) {
@@ -2101,7 +2120,7 @@ function pieSvg(items) {
 
 // ----- أداء المحفظة عبر الزمن -----
 let perfPeriod = '1Y';
-const PERF_PERIODS = [['1M', '1 شهر'], ['3M', '3 أشهر'], ['6M', '6 أشهر'], ['YTD', 'منذ بداية السنة'], ['1Y', 'سنة'], ['ALL', 'الكل']];
+const PERF_PERIODS = [['1D', 'اليوم'], ['1W', 'أسبوع'], ['1M', '1 شهر'], ['3M', '3 أشهر'], ['6M', '6 أشهر'], ['YTD', 'منذ بداية السنة'], ['1Y', 'سنة'], ['ALL', 'الكل']];
 
 function setPerfPeriod(p) { perfPeriod = p; render(); }
 
@@ -2133,13 +2152,14 @@ function weekFlowsSAR(txs, after, upto) {
 // سلسلة أسبوعية من أول صفقة حتى اليوم.
 // index: العائد المرجّح بالزمن (Modified Dietz أسبوعياً مع ربط الأسابيع)، لا يتأثر بحجم الشراء أو البيع.
 // pnl: الربح الكلي (غير المحقق + المحقق + التوزيعات) بالريال.
-function perfSeries() {
+function perfSeries(stepDays = 7, from = null) {
   if (!state.txs.length) return [];
   const sorted = [...state.txs].sort((a, b) => a.date.localeCompare(b.date));
   const first = sorted[0].date;
+  const start = from && from > first ? from : first;
   const end = today();
   const dates = [];
-  for (let d = new Date(first + 'T00:00:00Z'); d.toISOString().slice(0, 10) < end; d = new Date(d.getTime() + 7 * 86400000)) {
+  for (let d = new Date(start + 'T00:00:00Z'); d.toISOString().slice(0, 10) < end; d = new Date(d.getTime() + stepDays * 86400000)) {
     dates.push(d.toISOString().slice(0, 10));
   }
   dates.push(end);
@@ -2168,6 +2188,7 @@ function periodStart(p, end) {
   if (p === 'ALL') return null;
   if (p === 'YTD') return end.slice(0, 4) + '-01-01';
   const d = new Date(end + 'T00:00:00Z');
+  if (p === '1W') d.setUTCDate(d.getUTCDate() - 7);
   if (p === '1M') d.setUTCMonth(d.getUTCMonth() - 1);
   else if (p === '3M') d.setUTCMonth(d.getUTCMonth() - 3);
   else if (p === '6M') d.setUTCMonth(d.getUTCMonth() - 6);
@@ -2177,6 +2198,7 @@ function periodStart(p, end) {
 
 function lineSvg(points, unit = '') {
   const W = 600, H = 200, padL = 50, padR = 10, padT = 10, padB = 25;
+  const lab = s => s.length > 10 ? new Date(s).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Riyadh' }) : s;
   const t0 = new Date(points[0].date).getTime(), t1 = new Date(points[points.length - 1].date).getTime();
   const ys = points.map(p => p.y);
   const minY = Math.min(...ys), maxY = Math.max(...ys);
@@ -2187,15 +2209,34 @@ function lineSvg(points, unit = '') {
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">
     <text x="4" y="${padT + 10}" font-size="11" fill="#8E93A8">${num(maxY, unit ? 1 : 2)}${unit}</text>
     <text x="4" y="${H - padB}" font-size="11" fill="#8E93A8">${num(minY, unit ? 1 : 2)}${unit}</text>
-    <text x="${padL}" y="${H - 6}" font-size="11" fill="#8E93A8">${points[0].date}</text>
-    <text x="${W - padR}" y="${H - 6}" font-size="11" fill="#8E93A8" text-anchor="end">${points[points.length - 1].date}</text>
+    <text x="${padL}" y="${H - 6}" font-size="11" fill="#8E93A8">${lab(points[0].date)}</text>
+    <text x="${W - padR}" y="${H - 6}" font-size="11" fill="#8E93A8" text-anchor="end">${lab(points[points.length - 1].date)}</text>
     <path d="${path}" fill="none" stroke="#2F7BFF" stroke-width="2"/></svg>`;
+}
+
+// عرض اليوم: منحنى من عينات الأسعار الحية خلال اليوم، مقابل الإقفال السابق
+function renderDayPerf(v, label, btns) {
+  const d = dayPerf();
+  const samples = loadIntra()[today()] || [];
+  const base = d ? d.base : (samples[0] ? samples[0].v : null);
+  const pts = base ? samples.map(s => ({ date: new Date(s.t).toISOString(), y: (s.v / base - 1) * 100 })) : [];
+  const cards = d ? `
+    <div class="cards">
+      <div class="card"><small>التغير منذ الإقفال السابق</small><b class="${cls(d.change)}">${signed(v(d.change))}</b><em>${label}</em></div>
+      <div class="card"><small>نسبة التغير</small><b class="${cls(d.pct)}">${signed(d.pct, 2)}%</b><em>على قيمة الإقفال السابق</em></div>
+      <div class="card"><small>القيمة الآن</small><b>${num(v(d.now))}</b><em>${label}</em></div>
+    </div>` : '<p class="empty">يحتاج اليوم أسعاراً سابقة وحية لحساب التغير</p>';
+  const chart = pts.length > 1 ? `<div class="chart-wrap">${lineSvg(pts, '%')}</div>`
+    : '<p class="empty">يُرسم المنحنى من تحديثات الأسعار خلال اليوم، وسيظهر بعد تحديثين على الأقل</p>';
+  $('perf').innerHTML = `<div class="periods">${btns}</div>${cards}${chart}
+    <p class="empty" style="font-size:12px">الرسم يُسجَّل من تحديثات الأسعار الحية أثناء فتح التطبيق.</p>`;
 }
 
 function renderPerf(v, label) {
   const btns = PERF_PERIODS.map(([k, t]) =>
     `<button class="${k === perfPeriod ? '' : 'ghost'}" onclick="setPerfPeriod('${k}')">${t}</button>`).join('');
-  const series = perfSeries();
+  if (perfPeriod === '1D') { renderDayPerf(v, label, btns); return; }
+  const series = perfSeries(perfPeriod === '1W' ? 1 : 7, perfPeriod === '1W' ? daysAgo(9) : null);
   if (series.length < 2) {
     $('perf').innerHTML = `<div class="periods">${btns}</div><p class="empty">يحتاج العرض صفقات وأسعاراً تاريخية كافية</p>`;
     return;
