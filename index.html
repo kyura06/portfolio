@@ -8,31 +8,47 @@
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 :root{
-  --bg:#0B1120;--card:#131C2E;--line:#1F2A3D;--txt:#E6EDF5;--mute:#8A97AB;
-  --pos:#2DD4A0;--neg:#F0616D;--acc:#4F8CFF;--warn:#F5B54A;
+  --bg:#000000;--card:#0C0C12;--line:#1E1E2B;--txt:#F5F7FB;--mute:#8E93A8;
+  --pos:#00E08A;--neg:#FF3B5C;--acc:#2F7BFF;--acc2:#A855F7;--warn:#FFB020;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--txt);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;font-size:14px}
 header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line)}
-h1{font-size:18px;margin:0;font-weight:600}
-nav{display:flex;gap:6px;flex-wrap:wrap;padding:10px 18px}
-main{padding:0 18px 40px;max-width:1200px;margin:auto}
+h1{font-size:18px;margin:0;font-weight:700;background:linear-gradient(90deg,#2F7BFF,#A855F7);-webkit-background-clip:text;background-clip:text;color:transparent}
+nav{display:flex;gap:6px;overflow-x:auto;padding:10px 18px;scrollbar-width:none}
+nav button{white-space:nowrap}
+main{padding:0 16px 40px;max-width:1200px;margin:auto}
+main section{min-width:0}
+svg{max-width:100%}
+#pie svg,#sectors svg{max-width:240px;display:block;margin:0 auto}
+@media(max-width:560px){nav{flex-wrap:wrap;overflow-x:visible}header{padding:12px 16px}h1{font-size:16px}.tools button,.tools select{font-size:12px;padding:6px 9px}.card{padding:12px}.cards{gap:10px}}
 .tools{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tools select{width:auto;min-width:130px}
 .status{color:var(--mute);font-size:12px;padding:0 18px 8px}
 .warn{color:var(--warn)}
 .pos{color:var(--pos)} .neg{color:var(--neg)}
 button,select,input{font:inherit}
-button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:7px 12px;cursor:pointer;font-size:13px}
-button.ghost{background:var(--line);color:var(--txt)}
+button{background:linear-gradient(135deg,#2F7BFF,#5B5CFF);color:#fff;border:0;border-radius:10px;padding:7px 13px;cursor:pointer;font-size:13px;font-weight:500;box-shadow:0 2px 10px rgba(47,123,255,.25)}
+button:hover{filter:brightness(1.12)}
+button.ghost{background:#15151F;color:var(--txt);border:1px solid var(--line);box-shadow:none}
 button.red{background:var(--neg)}
 button.active{background:var(--txt);color:var(--bg)}
-select,input{background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:7px;width:100%}
-.card{background:var(--card);border-radius:12px;padding:14px;margin-bottom:14px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:14px 0}
+nav button{background:#15151F;color:var(--mute);border:1px solid var(--line);box-shadow:none}
+nav button.active,nav button.on{background:linear-gradient(135deg,#2F7BFF,#A855F7);color:#fff;border-color:transparent}
+select,input{background:#0A0A10;color:var(--txt);border:1px solid var(--line);border-radius:9px;padding:7px;width:100%}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:14px;border:1px solid var(--line);box-shadow:0 1px 0 rgba(255,255,255,.03) inset}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:14px 0}
 .cards .card{margin:0}
 .card small{color:var(--mute)}
-.card b{display:block;font-size:22px;margin-top:6px;font-family:"IBM Plex Mono",monospace;font-weight:500;direction:ltr;text-align:right}
+.card{min-width:0}
+.card b{display:block;font-size:clamp(15px,1.7vw,19px);text-shadow:0 0 18px rgba(47,123,255,.15);line-height:1.25;margin-top:6px;font-family:"IBM Plex Mono",monospace;font-weight:500;direction:ltr;text-align:right;overflow-wrap:anywhere}
+.card em{display:block;margin-top:4px;line-height:1.4}
+.periods{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.periods button{padding:5px 11px;font-size:12px}
+.chart-wrap{margin-top:6px}
+.chart-wrap svg{display:block;max-height:260px}
 .card em{color:var(--mute);font-style:normal;font-size:12px}
+.card h3{margin-bottom:12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 @media(max-width:760px){.grid2{grid-template-columns:1fr}}
 h3{margin:0 0 10px;font-size:15px;font-weight:600}
@@ -43,6 +59,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th{color:var(--mute);font-weight:500}
 td{font-family:"IBM Plex Mono",monospace;direction:ltr}
+tr:hover td{background:#0F0F18}
 td:first-child,td:nth-child(2){font-family:inherit}
 .empty{color:var(--mute);text-align:center;padding:20px;font-family:inherit}
 .head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
@@ -55,6 +72,7 @@ td:first-child,td:nth-child(2){font-family:inherit}
 form.tx{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;align-items:end}
 form.tx label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-size:12px}
 .wrap{overflow-x:auto}
+.line input{text-align:center}
 </style>
 </head>
 <body>
@@ -86,19 +104,20 @@ form.tx label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-
 
 <main>
   <section data-sec="summary">
-    <div class="cards" id="cards"></div>
     <div id="summary-missing"></div>
+    <div class="cards" id="cards"></div>
+    <div class="card"><h3>أداء المحفظة</h3><div id="perf"></div></div>
+    <div class="grid2">
+      <div class="card"><h3>توزيع الشركات</h3><div id="pie"></div></div>
+      <div class="card"><h3>التوزيع حسب النوع</h3><div class="alloc" id="alloc"></div>
+        <h3 style="margin-top:18px">التوزيع حسب القطاع</h3><div id="sectors"></div></div>
+    </div>
     <div class="grid2">
       <div class="card"><h3>أعلى الأرباح غير المحققة</h3><div id="best"></div></div>
       <div class="card"><h3>أعلى الخسائر غير المحققة</h3><div id="worst"></div></div>
     </div>
-    <div class="card"><h3>التوزيع حسب النوع</h3><div class="alloc" id="alloc"></div></div>
-    <div class="card"><h3>توزيع الشركات</h3><div id="pie"></div></div>
-    <div class="card"><h3>أداء المحفظة</h3><div id="perf"></div></div>
     <div class="card"><h3>التنبيهات</h3><div id="alerts"></div></div>
-    <div class="card"><h3>التوزيع حسب القطاع</h3><div id="sectors"></div></div>
   </section>
-
   <section data-sec="assets" hidden>
     <div class="card wrap"><table id="assets"></table></div>
   </section>
@@ -1719,7 +1738,7 @@ function renderSummary(c, v, label) {
 }
 
 // ----- توزيع الشركات (دائري) -----
-const PALETTE = ['#4f8cff', '#2ecc71', '#f5a623', '#e74c3c', '#9b59b6', '#1abc9c', '#f1c40f', '#e67e22', '#3498db', '#95a5a6'];
+const PALETTE = ['#2F7BFF', '#00E08A', '#FFB020', '#FF3B5C', '#A855F7', '#14D9C4', '#FFE14D', '#FF7A1A', '#38BDF8', '#F472B6'];
 
 function pieSvg(items) {
   const total = items.reduce((s, i) => s + i.w, 0);
@@ -1761,26 +1780,50 @@ function pricesAt(date) {
   return prices;
 }
 
-// نقطة كل أسبوع منذ أول صفقة حتى اليوم: قيمة المحفظة وأرباحها التراكمية وتكلفة المراكز المفتوحة
+// تدفقات الأسبوع للمحفظة وحدها: الشراء والبيع تدفقات خارجية، والتوزيعات عائد
+function weekFlowsSAR(txs, after, upto) {
+  const PEG = ENGINE.USD_SAR_PEG;
+  let net = 0, div = 0;
+  for (const t of txs) {
+    if (!(t.date > after && t.date <= upto)) continue;
+    const k = t.currency === 'USD' ? PEG : 1;
+    const qty = Number(t.qty) || 0, price = Number(t.price) || 0, fee = Number(t.fee) || 0;
+    if (t.side === 'buy') net += (qty * price + fee) * k;
+    else if (t.side === 'sell') net -= (qty * price - fee) * k;
+    else if (t.side === 'dividend') div += (Number(t.amount) || 0) * k;
+  }
+  return { net, div };
+}
+
+// سلسلة أسبوعية من أول صفقة حتى اليوم.
+// index: العائد المرجّح بالزمن (Modified Dietz أسبوعياً مع ربط الأسابيع)، لا يتأثر بحجم الشراء أو البيع.
+// pnl: الربح الكلي (غير المحقق + المحقق + التوزيعات) بالريال.
 function perfSeries() {
   if (!state.txs.length) return [];
-  const first = state.txs.reduce((m, t) => t.date < m ? t.date : m, state.txs[0].date);
+  const sorted = [...state.txs].sort((a, b) => a.date.localeCompare(b.date));
+  const first = sorted[0].date;
   const end = today();
   const dates = [];
   for (let d = new Date(first + 'T00:00:00Z'); d.toISOString().slice(0, 10) < end; d = new Date(d.getTime() + 7 * 86400000)) {
     dates.push(d.toISOString().slice(0, 10));
   }
   dates.push(end);
+  const PEG = ENGINE.USD_SAR_PEG;
   const out = [];
+  let prev = null, index = 1;
   for (const d of dates) {
-    const sub = state.txs.filter(t => t.date <= d);
+    const sub = sorted.filter(t => t.date <= d);
     if (!sub.length) continue;
     const val = ENGINE.valuate({ txs: sub }, pricesAt(d), { method });
     if (val.missing.length) continue;
-    const PEG = ENGINE.USD_SAR_PEG;
-    const realizedSAR = val.realized.SAR + val.realized.USD * PEG;
-    const incomeSAR = val.income.SAR + val.income.USD * PEG;
-    out.push({ date: d, value: val.valueSAR, cost: val.costSAR, gain: val.unrealizedSAR + realizedSAR + incomeSAR });
+    const pnl = val.unrealizedSAR + (val.realized.SAR + val.realized.USD * PEG) + (val.income.SAR + val.income.USD * PEG);
+    if (prev) {
+      const f = weekFlowsSAR(sorted, prev.date, d);
+      const denom = prev.value + f.net / 2;
+      if (denom > 0) index *= 1 + (val.valueSAR - prev.value - f.net + f.div) / denom;
+    }
+    out.push({ date: d, value: val.valueSAR, pnl, index });
+    prev = { date: d, value: val.valueSAR };
   }
   return out;
 }
@@ -1797,7 +1840,7 @@ function periodStart(p, end) {
   return d.toISOString().slice(0, 10);
 }
 
-function lineSvg(points) {
+function lineSvg(points, unit = '') {
   const W = 600, H = 200, padL = 50, padR = 10, padT = 10, padB = 25;
   const t0 = new Date(points[0].date).getTime(), t1 = new Date(points[points.length - 1].date).getTime();
   const ys = points.map(p => p.y);
@@ -1807,19 +1850,19 @@ function lineSvg(points) {
   const Y = p => padT + (1 - (p.y - minY) / span) * (H - padT - padB);
   const path = points.map((p, i) => `${i ? 'L' : 'M'}${X(p).toFixed(1)},${Y(p).toFixed(1)}`).join(' ');
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">
-    <text x="4" y="${padT + 10}" font-size="11" fill="#8a94a6">${num(maxY)}</text>
-    <text x="4" y="${H - padB}" font-size="11" fill="#8a94a6">${num(minY)}</text>
-    <text x="${padL}" y="${H - 6}" font-size="11" fill="#8a94a6">${points[0].date}</text>
-    <text x="${W - padR}" y="${H - 6}" font-size="11" fill="#8a94a6" text-anchor="end">${points[points.length - 1].date}</text>
-    <path d="${path}" fill="none" stroke="#4f8cff" stroke-width="2"/></svg>`;
+    <text x="4" y="${padT + 10}" font-size="11" fill="#8E93A8">${num(maxY, unit ? 1 : 2)}${unit}</text>
+    <text x="4" y="${H - padB}" font-size="11" fill="#8E93A8">${num(minY, unit ? 1 : 2)}${unit}</text>
+    <text x="${padL}" y="${H - 6}" font-size="11" fill="#8E93A8">${points[0].date}</text>
+    <text x="${W - padR}" y="${H - 6}" font-size="11" fill="#8E93A8" text-anchor="end">${points[points.length - 1].date}</text>
+    <path d="${path}" fill="none" stroke="#2F7BFF" stroke-width="2"/></svg>`;
 }
 
 function renderPerf(v, label) {
   const btns = PERF_PERIODS.map(([k, t]) =>
-    `<button class="${k === perfPeriod ? '' : 'ghost'}" style="margin:2px" onclick="setPerfPeriod('${k}')">${t}</button>`).join('');
+    `<button class="${k === perfPeriod ? '' : 'ghost'}" onclick="setPerfPeriod('${k}')">${t}</button>`).join('');
   const series = perfSeries();
   if (series.length < 2) {
-    $('perf').innerHTML = `<div>${btns}</div><p class="empty">يحتاج العرض صفقات وأسعاراً تاريخية كافية</p>`;
+    $('perf').innerHTML = `<div class="periods">${btns}</div><p class="empty">يحتاج العرض صفقات وأسعاراً تاريخية كافية</p>`;
     return;
   }
   const endP = series[series.length - 1];
@@ -1827,17 +1870,19 @@ function renderPerf(v, label) {
   let startP = series[0];
   if (sDate) for (const p of series) if (p.date <= sDate) startP = p;
   const pts = series.filter(p => p.date >= startP.date);
-  const gain = endP.gain - startP.gain;
-  const pct = startP.cost > 0 ? (gain / startP.cost) * 100 : null;
+  const twr = (endP.index / startP.index - 1) * 100;
+  const gain = endP.pnl - (sDate ? startP.pnl : 0);
+  const chart = pts.map(p => ({ date: p.date, y: (p.index / startP.index - 1) * 100 }));
+  const first = series[0].date;
   $('perf').innerHTML = `
-    <div>${btns}</div>
-    <div class="cards" style="margin:10px 0">
+    <div class="periods">${btns}</div>
+    <div class="cards">
+      <div class="card"><small>العائد المرجّح بالزمن</small><b class="${cls(twr)}">${twr === null || !isFinite(twr) ? '—' : signed(twr, 2) + '%'}</b><em>أداء المحفظة نفسها، بعيداً عن أثر الشراء والبيع</em></div>
       <div class="card"><small>الربح في الفترة</small><b class="${cls(gain)}">${signed(v(gain))}</b><em>${label}</em></div>
-      <div class="card"><small>نسبة الربح في الفترة</small><b class="${cls(pct)}">${pct === null ? '—' : signed(pct, 2) + '%'}</b><em>من تكلفة بداية الفترة</em></div>
       <div class="card"><small>القيمة الحالية</small><b>${num(v(endP.value))}</b><em>${label}</em></div>
     </div>
-    ${pts.length > 1 ? lineSvg(pts.map(p => ({ date: p.date, y: v(p.value) }))) : '<p class="empty">لا تكفي البيانات لرسم هذه الفترة</p>'}
-    <p class="empty" style="font-size:12px">يُحسب كل أسبوع من أول صفقة. النسبة تقريبية: الصفقات الجديدة داخل الفترة لا تُحسب ربحاً.</p>`;
+    ${pts.length > 1 ? `<div class="chart-wrap">${lineSvg(chart, '%')}</div>` : '<p class="empty">لا تكفي البيانات لرسم هذه الفترة</p>'}
+    <p class="empty" style="font-size:12px">العائد التراكمي يبدأ من صفر في بداية الفترة. يُحسب من أول صفقة (${first}) بأسعار الإقفال الأسبوعية.</p>`;
 }
 
 // ----- نهاية التوزيع والأداء -----
