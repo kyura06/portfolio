@@ -93,6 +93,8 @@ form.tx label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-
     <div class="card"><h3>التوزيع حسب النوع</h3><div class="alloc" id="alloc"></div></div>
     <div class="card"><h3>توزيع الشركات</h3><div id="pie"></div></div>
     <div class="card"><h3>أداء المحفظة</h3><div id="perf"></div></div>
+    <div class="card"><h3>التنبيهات</h3><div id="alerts"></div></div>
+    <div class="card"><h3>التوزيع حسب القطاع</h3><div id="sectors"></div></div>
   </section>
 
   <section data-sec="assets" hidden>
@@ -529,10 +531,11 @@ function load() {
     if (d && Array.isArray(d.txs)) return {
       txs: d.txs, snapshots: d.snapshots || [],
       targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
-      financials: d.financials || {}
+      financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
+      settings: d.settings || {}
     };
   } catch (_) { /* بيانات تالفة: نبدأ من جديد دون انهيار */ }
-  return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {} };
+  return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {}, meta: {}, forecasts: {}, settings: {} };
 }
 function save() {
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
@@ -614,6 +617,7 @@ function addTx(t) {
   const check = ENGINE.replay([...state.txs, t], { method });
   if (check.errors.length) return check.errors[0].msg;
   state.txs.push(t);
+  if (t.side === 'buy' && t.symbol) state.watchlist = state.watchlist.filter(s => s !== t.symbol);
   save();
   render();
   refreshPrices();
@@ -682,7 +686,7 @@ function saveMemo(id, form) {
   t.memo = {
     reason: form.reason.value.trim(),
     expect: form.expect.value.trim(),
-    target: form.target.value ? +form.target.value : null,
+    target: form.elements.target.value ? +form.elements.target.value : null,
     after: form.after.value.trim(),
     updated: today(),
   };
@@ -954,6 +958,7 @@ function renderAnalysis(c, v, label) {
 let detailSym = null;
 
 // بنود القوائم المالية، والقيم تُدخل بالمليون (كما في التقرير)
+// بنود القوائم المالية، والقيم تُدخل بالمليون (كما في التقرير) إلا المؤشرات
 const FIN_STMTS = {
   income: { name: 'بيانات الدخل', items: [
     ['rev', 'إجمالي الإيرادات'], ['cogs', 'تكلفة السلع المباعة'], ['gross', 'الربح الإجمالي'],
@@ -962,18 +967,32 @@ const FIN_STMTS = {
   ] },
   balance: { name: 'بيان الموازنة', items: [
     ['assets', 'إجمالي الأصول'], ['liab', 'إجمالي المطلوبات'], ['equity', 'إجمالي حقوق المساهمين'],
-    ['liabeq', 'إجمالي المطلوبات وحقوق المساهمين'], ['debt', 'إجمالي المديونية'], ['netdebt', 'صافي الدين'],
+    ['liabeq', 'إجمالي المطلوبات وحقوق المساهمين'], ['cash', 'النقد'], ['debt', 'إجمالي المديونية'], ['netdebt', 'صافي الدين'],
   ] },
   cash: { name: 'التدفقات النقدية', items: [
     ['ops', 'من الأنشطة التشغيلية'], ['inv', 'من الأنشطة الاستثمارية'], ['fin', 'من الأنشطة التمويلية'],
-    ['fcf', 'التدفق النقدي الحر'],
+    ['capex', 'النفقات الرأسمالية'], ['fcf', 'التدفق النقدي الحر'], ['div', 'التوزيعات النقدية المدفوعة'],
+  ] },
+  ratios: { name: 'المؤشرات', items: [
+    ['pe', 'مكرر الربحية P/E'], ['pb', 'مكرر القيمة الدفترية P/B'], ['evebitda', 'EV/EBITDA'],
+    ['roe', 'ROE %'], ['roa', 'ROA %'], ['roic', 'ROIC %'], ['margin', 'هامش الربح %'],
+    ['de', 'الدين إلى حقوق الملكية'], ['divy', 'عائد التوزيعات %'],
   ] },
 };
+const RATIO_KEYS = new Set(['pe', 'pb', 'evebitda', 'roe', 'roa', 'roic', 'margin', 'de', 'divy']);
+const PCT_KEYS = new Set(['roe', 'roa', 'roic', 'margin', 'divy']);
+
+// بنود التوقعات، ومكانها في البيانات الفعلية للمقارنة
+const FC_ITEMS = [
+  ['rev', 'الإيرادات', 'income', 'rev'], ['net', 'صافي الربح', 'income', 'net'],
+  ['opinc', 'الربح التشغيلي', 'income', 'opinc'], ['debt', 'إجمالي الديون', 'balance', 'debt'],
+  ['cash', 'النقد', 'balance', 'cash'], ['fcf', 'التدفق النقدي الحر', 'cash', 'fcf'],
+  ['eps', 'ربحية السهم', 'income', 'eps'], ['div', 'التوزيعات النقدية', 'cash', 'div'],
+];
 
 function openAsset(sym) { detailSym = sym; view = 'detail'; finView = { stmt: 'income', type: 'annual', key: null }; render(); window.scrollTo(0, 0); }
 function closeAsset() { view = 'assets'; render(); }
 
-// عائد الأصل منذ تاريخ معين، من السلسلة التاريخية
 function returnSince(sym, date) {
   const h = histStore[sym];
   if (!h || !h.closes.length) return null;
@@ -1069,8 +1088,8 @@ function finYoY(sym, type, key, stmt, item) {
 }
 
 function finFmt(item, x) {
-  if (x === null) return '—';
-  if (item === 'eps') return x.toFixed(2);
+  if (x === null || x === undefined) return '—';
+  if (item === 'eps' || RATIO_KEYS.has(item)) return x.toFixed(2) + (PCT_KEYS.has(item) ? '%' : '');
   const opts = { maximumFractionDigits: 2, minimumFractionDigits: 2 };
   return Math.abs(x) >= 1000
     ? (x / 1000).toLocaleString('en-US', opts) + ' B'
@@ -1103,6 +1122,8 @@ function saveFinPeriod(sym, form) {
   const per = store[key] || {};
   if (Object.keys(values).length) per[stmt] = values; else delete per[stmt];
   if (Object.keys(per).length) store[key] = per; else delete store[key];
+  state.meta = state.meta || {};
+  state.meta[sym] = { ...metaOf(sym), finUpdated: today() };
   save();
   finView.key = key;
   render();
@@ -1163,12 +1184,221 @@ function renderFinSection(sym) {
     <details style="margin-top:10px"><summary>إدخال أو تعديل بيانات الفترة</summary>${entry}</details>`;
 }
 
+// ----- تفريعات عامة -----
+function daysBetween(a, b) { return (Date.parse(b) - Date.parse(a)) / 86400000; }
+function sectorOf(sym) { return (state.meta && state.meta[sym] && state.meta[sym].sector) || 'غير محدد'; }
+function metaOf(sym) { return (state.meta && state.meta[sym]) || {}; }
+
+function setMaxWeight(value) {
+  state.settings = state.settings || {};
+  state.settings.maxWeight = +value || 0;
+  save();
+  render();
+}
+
+// ----- التقييم: القيمة الجوهرية وهامش الأمان والقطاع وسبب المراقبة -----
+function saveValuation(sym, form) {
+  const num_ = x => (x.value === '' ? null : +x.value);
+  const tg = state.targets[sym] = state.targets[sym] || {};
+  for (const [k, el] of [['buy', form.buy], ['sell', form.sell], ['stop', form.stop], ['target', form.elements.target], ['intrinsic', form.intrinsic]]) {
+    const x = num_(el);
+    if (x && x > 0) tg[k] = x; else delete tg[k];
+  }
+  const safety = num_(form.safety);
+  if (safety !== null) tg.safety = safety; else delete tg.safety;
+  if (!Object.keys(tg).length) delete state.targets[sym];
+  state.meta = state.meta || {};
+  state.meta[sym] = { ...metaOf(sym), sector: form.sector.value.trim(), reason: form.reason.value.trim(), updated: today() };
+  save();
+  render();
+}
+
+// نقل من المتابعة إلى المحفظة: يفتح نموذج الشراء معبأً بالرمز
+function startBuy(sym) {
+  const h = (state.txs || []).slice().reverse().find(t => t.symbol === sym) || {};
+  view = 'txs';
+  render();
+  const f = $('txform');
+  f.side.value = 'buy';
+  f.date.value = today();
+  f.symbol.value = sym;
+  f.name.value = h.name || '';
+  f.type.value = h.type || 'stock';
+  f.currency.value = h.currency || (h.type === 'us_stock' ? 'USD' : 'SAR');
+  f.scrollIntoView({ behavior: 'smooth' });
+}
+
+// ----- التنبيهات -----
+function alertsList(c) {
+  const out = [];
+  const priceOf = s => {
+    const h = c.holdings.find(x => x.symbol === s);
+    return h && h.price !== null ? h.price : (prices[s] ?? null);
+  };
+  const syms = new Set([...c.holdings.map(h => h.symbol), ...state.watchlist]);
+  for (const s of syms) {
+    const t = state.targets[s] || {};
+    const p = priceOf(s);
+    if (p === null) continue;
+    if (t.buy && p <= t.buy) out.push(`${s}: وصل السعر إلى سعر الشراء المحدد (${num(p)})`);
+    if (t.stop && p <= t.stop) out.push(`${s}: وصل السعر إلى وقف الخسارة (${num(p)})`);
+    if (t.sell && p >= t.sell) out.push(`${s}: وصل السعر إلى سعر البيع المحدد (${num(p)})`);
+    if (t.target && p >= t.target) out.push(`${s}: وصل السعر إلى السعر المستهدف (${num(p)})`);
+  }
+  const maxW = (state.settings && state.settings.maxWeight) || 0;
+  if (maxW > 0) {
+    c.holdings.filter(h => h.weight !== null && h.weight > maxW)
+      .forEach(h => out.push(`${h.symbol}: وزنه ${num(h.weight, 1)}% تجاوز الحد ${maxW}%`));
+  }
+  for (const s of Object.keys(state.forecasts || {})) {
+    const list = state.forecasts[s];
+    const last = list[list.length - 1];
+    if (last && last.reviewDate && last.reviewDate <= today()) out.push(`حان موعد مراجعة توقعات ${s}`);
+  }
+  for (const h of c.holdings) {
+    const fu = metaOf(h.symbol).finUpdated;
+    if (!fu) out.push(`لم تُدخل البيانات المالية لـ ${h.symbol} بعد`);
+    else if (daysBetween(fu, today()) > 180) out.push(`مر أكثر من 6 أشهر على آخر تحديث لبيانات ${h.symbol}`);
+  }
+  return out;
+}
+
+function renderAlerts(c) {
+  const list = alertsList(c);
+  const maxW = (state.settings && state.settings.maxWeight) || '';
+  $('alerts').innerHTML = `
+    <div class="line"><span>حد وزن الشركة في المحفظة %</span>
+      <input type="number" min="0" step="any" value="${maxW}" style="width:90px" onchange="setMaxWeight(this.value)"></div>
+    ${list.length ? list.map(x => `<div class="line"><span>${esc(x)}</span></div>`).join('') : '<p class="empty">لا توجد تنبيهات الآن</p>'}`;
+}
+
+// ----- توزيع المحفظة حسب القطاع -----
+function renderSectors(c) {
+  const bySector = {};
+  c.holdings.forEach(h => {
+    if (h.weight === null || h.weight <= 0) return;
+    const s = sectorOf(h.symbol);
+    bySector[s] = (bySector[s] || 0) + h.weight;
+  });
+  const items = Object.entries(bySector).map(([label, w]) => ({ label, w }));
+  $('sectors').innerHTML = items.length ? pieSvg(items) : '<p class="empty">لا توزيع بعد</p>';
+}
+
+// ----- المالية: مؤشرات ورسوم وتصدير -----
+function finCharts(sym) {
+  const years = Object.keys(finStore(sym, 'annual')).sort();
+  const charts = [['rev', 'income', 'الإيرادات'], ['net', 'income', 'صافي الربح'], ['debt', 'balance', 'إجمالي الديون']];
+  return charts.map(([k, stmt, name]) => {
+    const pts = years.map(y => ({ date: `${y}-01-01`, y: finGet(sym, 'annual', y, stmt, k) })).filter(p => p.y !== null);
+    return `<div style="margin-bottom:12px"><small>${name}</small>${pts.length > 1 ? lineSvg(pts) : '<p class="empty">يحتاج رسم الاتجاه سنتين على الأقل</p>'}</div>`;
+  }).join('');
+}
+
+function exportFinCsv(sym) {
+  const rows = [['الرمز', 'النوع', 'الفترة', 'القائمة', 'البند', 'القيمة']];
+  for (const type of ['annual', 'quarterly']) {
+    for (const key of finKeys(sym, type)) {
+      for (const stmt of Object.keys(FIN_STMTS)) {
+        for (const [k, name] of FIN_STMTS[stmt].items) {
+          const x = finGet(sym, type, key, stmt, k);
+          if (x !== null) rows.push([sym, type === 'annual' ? 'سنوي' : 'ربع سنوي', key, FIN_STMTS[stmt].name, name, x]);
+        }
+      }
+    }
+  }
+  if (rows.length === 1) { alert('لا توجد بيانات مالية لتصديرها'); return; }
+  const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `financials-${sym}-${today()}.csv`;
+  a.click();
+}
+
+// ----- التوقعات: نسخ متعددة، ومقارنة الجديد بالسابق والفعلي -----
+function forecastYears() {
+  const y0 = Number(today().slice(0, 4));
+  return [1, 2, 3, 4, 5].map(i => String(y0 + i));
+}
+
+function saveForecast(sym, form) {
+  const years = {};
+  for (const y of forecastYears()) {
+    for (const [k] of FC_ITEMS) {
+      const x = parseFloat(form[`${y}__${k}`].value);
+      if (!isNaN(x)) (years[y] = years[y] || {})[k] = x;
+    }
+  }
+  if (!Object.keys(years).length) { alert('أدخل توقعاً واحداً على الأقل'); return; }
+  state.forecasts = state.forecasts || {};
+  const list = state.forecasts[sym] = state.forecasts[sym] || [];
+  list.push({ savedAt: today(), reviewDate: form.reviewDate.value || null, years });
+  save();
+  render();
+}
+
+function delForecastVersion(sym, idx) {
+  if (!confirm('حذف هذه النسخة من التوقعات؟')) return;
+  state.forecasts[sym].splice(idx, 1);
+  if (!state.forecasts[sym].length) delete state.forecasts[sym];
+  save();
+  render();
+}
+
+function renderForecastSection(sym) {
+  const list = (state.forecasts || {})[sym] || [];
+  const latest = list[list.length - 1];
+  const prev = list.length > 1 ? list[list.length - 2] : null;
+  const years = forecastYears();
+  const v0 = (ver, y, k) => ver && ver.years[y] && ver.years[y][k] !== undefined ? ver.years[y][k] : null;
+
+  const form = `<form class="addnote" onsubmit="event.preventDefault(); saveForecast('${sym}', this)">
+      <table>
+        <tr><th>البند</th>${years.map(y => `<th>${y}</th>`).join('')}</tr>
+        ${FC_ITEMS.map(([k, name]) => `<tr><td>${name}</td>${years.map(y => {
+          const cur = v0(latest, y, k);
+          return `<td><input name="${y}__${k}" type="number" step="any" value="" placeholder="${cur === null ? '' : cur}" style="width:110px"></td>`;
+        }).join('')}</tr>`).join('')}
+      </table>
+      <label>تاريخ مراجعة التوقعات <input name="reviewDate" type="date"></label>
+      <small class="empty">كل حفظ يضيف نسخة جديدة وتبقى النسخ السابقة. الخانة الفارغة تبقى كما هي، وتُعرض القيمة الحالية داخلها تلميحاً.</small>
+      <button type="submit">حفظ نسخة جديدة من التوقعات</button>
+    </form>`;
+
+  let compare = '<p class="empty">أدخل توقعاتك لتظهر المقارنة هنا.</p>';
+  if (latest) {
+    const rows = [];
+    for (const y of Object.keys(latest.years).sort()) {
+      for (const [k, name, stmt, fk] of FC_ITEMS) {
+        const nw = v0(latest, y, k), old = v0(prev, y, k), act = finGet(sym, 'annual', y, stmt, fk);
+        if (nw === null && act === null) continue;
+        const diff = act !== null && nw !== null ? act - nw : null;
+        rows.push(`<tr><td>${name}</td><td>${y}</td><td>${nw === null ? '—' : finFmt(k, nw)}</td>
+          <td>${old === null ? '—' : finFmt(k, old)}</td><td>${act === null ? '—' : finFmt(fk, act)}</td>
+          <td class="${cls(diff)}">${diff === null ? '—' : finFmt(k, diff)}</td></tr>`);
+      }
+    }
+    compare = rows.length
+      ? `<table><tr><th>البند</th><th>السنة</th><th>توقعي الحالي</th><th>توقعي السابق</th><th>الفعلي</th><th>الفرق (الفعلي − الحالي)</th></tr>${rows.join('')}</table>`
+      : '<p class="empty">لا توجد بيانات فعلية بعد لهذه السنوات للمقارنة.</p>';
+  }
+
+  const versions = list.length
+    ? `<small class="empty">عدد النسخ المحفوظة: ${list.length}</small>
+       <div style="margin-top:6px">${list.map((ver, i) => `<span class="tag">${esc(ver.savedAt)}${ver.reviewDate ? ' · مراجعة ' + esc(ver.reviewDate) : ''}</span>
+         <button class="red" onclick="delForecastVersion('${sym}', ${i})">حذف</button>`).join(' ')}</div>`
+    : '';
+
+  return `${form}${versions}<div class="wrap" style="margin-top:12px">${compare}</div>`;
+}
+
+// ----- صفحة الأصل -----
 function renderDetail(c, v, label) {
   const sym = detailSym;
   if (!sym) { $('detail').innerHTML = '<p class="empty">اختر أصلاً من جدول الأصول.</p>'; return; }
   const h = c.holdings.find(x => x.symbol === sym);
   const price = h ? h.price : (prices[sym] ?? null);
   const t = state.targets[sym] || {};
+  const m = metaOf(sym);
   const entry = state.notes[sym] || { status: 'متابعة', items: [] };
   const ind = indicators(sym);
   const PERIODS = [['شهر', daysAgo(30)], ['3 أشهر', daysAgo(91)], ['6 أشهر', daysAgo(182)],
@@ -1194,10 +1424,32 @@ function renderDetail(c, v, label) {
     <tr><td>التقلب السنوي</td><td>${ind.vol === null ? '—' : num(ind.vol, 1) + '%'}</td><td></td></tr>
     <tr><td>أقصى تراجع (سنة)</td><td>${num(ind.mdd, 1)}%</td><td></td></tr>` : '<tr><td colspan="3" class="empty">لا توجد بيانات كافية للمؤشرات</td></tr>';
 
+  // التقييم: الفروق تُحسب تلقائياً من الأرقام التي تدخلها
+  const pctDiff = (a, b) => (a && b ? ((a - b) / b) * 100 : null);
+  const toTarget = price !== null ? pctDiff(t.target, price) : null;
+  const marginNow = price !== null && t.intrinsic ? ((t.intrinsic - price) / t.intrinsic) * 100 : null;
+  const valuation = `
+    <div class="card"><h3>التقييم (أدخله أنت)</h3>
+      <form class="targets" onsubmit="event.preventDefault(); saveValuation('${sym}', this)">
+        <label>السعر المستهدف <input name="target" type="number" step="any" min="0" value="${t.target ?? ''}"></label>
+        <label>القيمة الجوهرية للسهم <input name="intrinsic" type="number" step="any" min="0" value="${t.intrinsic ?? ''}"></label>
+        <label>هامش الأمان المطلوب % <input name="safety" type="number" step="any" value="${t.safety ?? ''}"></label>
+        <label>سعر مناسب للشراء <input name="buy" type="number" step="any" min="0" value="${t.buy ?? ''}"></label>
+        <label>سعر مناسب للبيع <input name="sell" type="number" step="any" min="0" value="${t.sell ?? ''}"></label>
+        <label>وقف الخسارة <input name="stop" type="number" step="any" min="0" value="${t.stop ?? ''}"></label>
+        <label>القطاع <input name="sector" value="${esc(m.sector || '')}" placeholder="مثل: بنوك، طاقة"></label>
+        <label>سبب المراقبة / الاستثمار <input name="reason" value="${esc(m.reason || '')}"></label>
+        <button type="submit">حفظ التقييم</button>
+      </form>
+      <div class="line"><span>السعر الحالي من الهدف</span><span class="${cls(toTarget)}">${toTarget === null ? '—' : signed(toTarget, 1) + '%'}</span></div>
+      <div class="line"><span>هامش الأمان الحالي (من القيمة الجوهرية)</span><span class="${cls(marginNow === null ? null : marginNow - (t.safety || 0))}">${marginNow === null ? '—' : signed(marginNow, 1) + '%'}</span></div>
+      <small class="empty">هامش الأمان الحالي يُقارن بالهامش الذي حددته. الأرقام تحسب من ما تدخله أنت، ولا يقدّم الموقع أي تقييم.</small>
+    </div>`;
+
   $('detail').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
       <button class="ghost" onclick="closeAsset()">رجوع للأصول</button>
-      <div><b>${esc(h ? h.name : sym)}</b> <small>${esc(sym)} · ${esc(TYPE_LABEL[h ? h.type : 'stock'] || '')}</small></div>
+      <div><b>${esc(h ? h.name : sym)}</b> <small>${esc(sym)} · ${esc(TYPE_LABEL[h ? h.type : 'stock'] || '')} · ${esc(sectorOf(sym))}</small></div>
       <div>السعر <b>${price === null ? '—' : num(price)}</b> ${label}</div>
     </div>
 
@@ -1213,20 +1465,30 @@ function renderDetail(c, v, label) {
           <div class="line"><span>نسبة التوزيعات</span><span>${h.incomePct === null ? '—' : signed(h.incomePct, 2) + '%'}</span></div>
           <div class="line"><span>الإجمالي</span><span class="${cls(h.totalPct)}">${h.totalPct === null ? '—' : signed(h.totalPct, 2) + '%'}</span></div>
           <div class="line"><span>الوزن في المحفظة</span><span>${h.weight === null ? '—' : num(h.weight, 1) + '%'}</span></div>`
-          : '<p class="empty">لا يوجد مركز مفتوح حالياً (متابعة فقط)</p>'}
+          : `<p class="empty">لا يوجد مركز مفتوح حالياً (متابعة فقط)</p>
+             <button onclick="startBuy('${sym}')">نقل إلى المحفظة (تسجيل شراء)</button>`}
         <div class="line"><span>الحالة</span><span>${esc(entry.status)}</span></div>
-        <div class="line"><span>الأهداف</span><span>شراء ${t.buy ?? '—'} · بيع ${t.sell ?? '—'} · وقف ${t.stop ?? '—'}</span></div>
+        <div class="line"><span>سبب المراقبة</span><span>${esc(m.reason || '—')}</span></div>
+        <div class="line"><span>آخر تحديث للتقييم</span><span>${esc(m.updated || '—')}</span></div>
         <div class="line"><span>عدد الملاحظات</span><span>${entry.items.length}</span></div>
       </div>
       <div class="card"><h3>المؤشرات الفنية</h3><table>${indRows}</table></div>
     </div>
 
+    ${valuation}
+
     <div class="card"><h3>الرسم البياني (سنة)</h3>${chart}</div>
 
-    <div class="card"><h3>البيانات المالية</h3>${renderFinSection(sym)}</div>
+    <div class="card"><h3>البيانات المالية</h3>
+      ${renderFinSection(sym)}
+      <div style="margin-top:14px"><b>اتجاه السنوات</b>${finCharts(sym)}</div>
+      <button class="ghost" onclick="exportFinCsv('${sym}')">تصدير البيانات المالية CSV</button>
+    </div>
+
+    <div class="card"><h3>التوقعات والمقارنة</h3>${renderForecastSection(sym)}</div>
 
     <div class="card"><h3>الأخبار</h3>
-      <p class="empty">قسم الأخبار لم يُفعَّل بعد، ويحتاج تعديلاً في الـ Worker سنتفق عليه في الخطوة القادمة.</p>
+      <p class="empty">قسم الأخبار لم يُفعَّل بعد، ويحتاج تعديلاً في الـ Worker سنتفق عليه لاحقاً.</p>
     </div>`;
 }
 
@@ -1369,6 +1631,8 @@ function renderSummary(c, v, label) {
   $('pie').innerHTML = pieSvg(c.holdings.filter(h => h.value !== null && h.weight > 0)
     .map(h => ({ label: `${h.symbol} ${h.name}`, w: h.weight })));
   renderPerf(v, label);
+  renderSectors(c);
+  renderAlerts(c);
 }
 
 // ----- توزيع الشركات (دائري) -----
