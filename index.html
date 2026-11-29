@@ -181,6 +181,7 @@ main section>.card{margin-bottom:8px}
       <div class="card"><h3>أعلى الأرباح غير المحققة</h3><div id="best"></div></div>
       <div class="card"><h3>أعلى الخسائر غير المحققة</h3><div id="worst"></div></div>
     </div>
+    <div class="card"><h3>أداء اليوم حسب السهم</h3><div id="dayx"></div></div>
     <div class="card"><h3>التنبيهات</h3><div id="alerts"></div></div>
   </section>
   <section data-sec="assets" hidden>
@@ -1532,7 +1533,7 @@ function renderDetail(c, v, label) {
 
   const trend = (x, base) => x === null || base === null ? '—' : (x >= base ? '<span class="pos">فوق</span>' : '<span class="neg">تحت</span>');
   const indRows = ind ? `
-    <tr><td>السعر الأخير</td><td>${num(ind.last)}</td><td><small>${esc(ind.lastDate)}</small></td></tr>
+    <tr><td>السعر الحالي</td><td>${price === null || price === undefined ? '—' : num(price)}</td><td><small>${pricesAsOf ? 'أسعار الصفحة الحية' : 'غير متوفر حالياً'}</small></td></tr>
     <tr><td>المتوسط 50 يوم</td><td>${ind.ma50 === null ? '—' : num(ind.ma50)}</td><td>${trend(ind.last, ind.ma50)}</td></tr>
     <tr><td>المتوسط 200 يوم</td><td>${ind.ma200 === null ? '—' : num(ind.ma200)}</td><td>${trend(ind.last, ind.ma200)}</td></tr>
     <tr><td>RSI (14)</td><td>${ind.rsi === null ? '—' : num(ind.rsi, 1)}</td><td>${ind.rsi === null ? '' : ind.rsi >= 70 ? '<span class="neg">تشبع شرائي</span>' : ind.rsi <= 30 ? '<span class="pos">تشبع بيعي</span>' : 'محايد'}</td></tr>
@@ -1975,7 +1976,7 @@ function render() {
 
 // أداء اليوم: التغير في قيمة الحيازات الحالية بين آخر إقفالين متاحين لكل سهم
 function dayPerf() {
-  const now = {}, prev = {};
+  const now = {}, prev = {}, rows = [];
   let lastDate = null;
   for (const [sym, h] of Object.entries(histStore)) {
     const n = h.closes.length;
@@ -1984,13 +1985,36 @@ function dayPerf() {
     prev[sym] = h.closes[n - 2];
     const d = h.dates[n - 1];
     if (!lastDate || d > lastDate) lastDate = d;
+    rows.push({ sym, lastDate: d, prevDate: h.dates[n - 2], now: h.closes[n - 1], prev: h.closes[n - 2] });
   }
   if (!state.txs.length || !lastDate) return null;
   const a = ENGINE.valuate({ txs: state.txs }, now, { method });
   const b = ENGINE.valuate({ txs: state.txs }, prev, { method });
   if (a.missing.length || b.missing.length || b.valueSAR <= 0) return null;
   const change = a.valueSAR - b.valueSAR;
-  return { change, pct: (change / b.valueSAR) * 100, lastDate };
+  const held = a.holdings.map(h => h.symbol);
+  const detail = rows.filter(r => held.includes(r.sym)).map(r => {
+    const h = a.holdings.find(x => x.symbol === r.sym);
+    const qtyVal = h ? h.value : null;
+    const pct = (r.now / r.prev - 1) * 100;
+    const holdPrev = h && r.now ? (qtyVal / r.now) * r.prev : null;
+    const chg = holdPrev !== null ? qtyVal - holdPrev : null;
+    return { ...r, pct, chg, stale: r.lastDate !== lastDate };
+  });
+  return { change, pct: (change / b.valueSAR) * 100, lastDate, detail };
+}
+
+function renderDayBreakdown() {
+  const d = dayPerf();
+  if (!d) { $('dayx').innerHTML = '<p class="empty">لا توجد أسعار متتالية كافية لحساب أداء اليوم</p>'; return; }
+  const rows = d.detail.map(r => `<tr>
+      <td>${esc(r.sym)}</td><td>${num(r.prev)} <small class="empty">${esc(r.prevDate)}</small></td>
+      <td>${num(r.now)} <small class="empty">${esc(r.lastDate)}</small></td>
+      <td><span class="badge ${cls(r.pct)}">${signed(r.pct, 2)}%</span></td>
+      <td>${r.chg === null ? '—' : signed(r.chg)}</td>
+      <td>${r.stale ? '<span class="badge neg">تاريخ مختلف</span>' : '<span class="badge pos">حديث</span>'}</td></tr>`).join('');
+  $('dayx').innerHTML = `<table class="mini"><tr><th>السهم</th><th>الإقفال السابق</th><th>آخر إقفال</th><th>التغير</th><th>أثره (ريال)</th><th>الحالة</th></tr>${rows}</table>
+    <small class="empty">إذا ظهر "تاريخ مختلف" فالسهم لم يُحدَّث لنفس يوم بقية الأسهم، فيُحسب تغيره على فترة غير الفترة الحالية.</small>`;
 }
 
 function dayCard(v, label) {
@@ -2045,6 +2069,7 @@ function renderSummary(c, v, label) {
   renderPerf(v, label);
   renderSectors(c);
   renderAlerts(c);
+  renderDayBreakdown();
 }
 
 // ----- توزيع الشركات (دائري) -----
@@ -2203,7 +2228,7 @@ const TYPE_LABEL = { stock: 'سهم سعودي', us_stock: 'سهم أمريكي'
 function renderAssets(c, v, label) {
   if (!c.holdings.length) { $('assets').innerHTML = '<tr><td class="empty">لا توجد أصول. أضف عملية شراء من تبويب الصفقات.</td></tr>'; return; }
   const pctCell = p => p === null ? '—' : `<span class="${cls(p)}">${signed(p, 2)}%</span>`;
-  $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>نسبة الربح</th><th>نسبة التوزيعات</th><th>الإجمالي</th><th>إجمالي التكلفة (${label})</th><th>متوسط التكلفة للسهم</th><th>القيمة الحالية (${label})</th><th>الوزن في المحفظة</th></tr>` +
+  $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>نسبة الربح</th><th>نسبة التوزيعات</th><th>الإجمالي</th><th>إجمالي التكلفة (${label})</th><th>متوسط التكلفة للسهم</th><th>السعر الحالي</th><th>القيمة الحالية (${label})</th><th>الوزن في المحفظة</th></tr>` +
     c.holdings.map(h => `<tr onclick="openAsset('${h.symbol}')" style="cursor:pointer">
       <td><b>${esc(h.name)}</b><br><small>${esc(h.symbol)}</small></td>
       <td>${esc(TYPE_LABEL[h.type] || h.type)}</td>
@@ -2213,6 +2238,7 @@ function renderAssets(c, v, label) {
       <td>${pctCell(h.totalPct)}</td>
       <td>${num(v(h.cost))}</td>
       <td>${num(h.avgCost)}</td>
+      <td>${h.price === null ? '<span class="warn">غير متوفر</span>' : `${num(h.price)} <small class="empty">${h.currency === 'USD' ? '$' : 'ريال'}</small>`}</td>
       <td>${h.value === null ? '—' : num(v(h.value))}</td>
       <td>${h.weight === null ? '—' : num(h.weight, 1) + '%'}</td>
     </tr>`).join('');
