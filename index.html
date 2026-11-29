@@ -1973,6 +1973,32 @@ function render() {
   else $('errs').textContent = '';
 }
 
+// أداء اليوم: التغير في قيمة الحيازات الحالية بين آخر إقفالين متاحين لكل سهم
+function dayPerf() {
+  const now = {}, prev = {};
+  let lastDate = null;
+  for (const [sym, h] of Object.entries(histStore)) {
+    const n = h.closes.length;
+    if (n < 2) continue;
+    now[sym] = h.closes[n - 1];
+    prev[sym] = h.closes[n - 2];
+    const d = h.dates[n - 1];
+    if (!lastDate || d > lastDate) lastDate = d;
+  }
+  if (!state.txs.length || !lastDate) return null;
+  const a = ENGINE.valuate({ txs: state.txs }, now, { method });
+  const b = ENGINE.valuate({ txs: state.txs }, prev, { method });
+  if (a.missing.length || b.missing.length || b.valueSAR <= 0) return null;
+  const change = a.valueSAR - b.valueSAR;
+  return { change, pct: (change / b.valueSAR) * 100, lastDate };
+}
+
+function dayCard(v, label) {
+  const d = dayPerf();
+  if (!d) return ['أداء اليوم', '—', 'يحتاج سعرين متتاليين لكل سهم'];
+  return ['أداء اليوم', signed(v(d.change)), `${signed(d.pct, 2)}% · ${d.lastDate}`, cls(d.change)];
+}
+
 function renderSummary(c, v, label) {
   const unreal = c.unrealizedSAR;
   const realized = c.realized.SAR + c.realized.USD * ENGINE.USD_SAR_PEG;
@@ -1987,6 +2013,7 @@ function renderSummary(c, v, label) {
   const incomePct = pctOf(income, boughtSAR);
   const cards = [
     ['القيمة الحالية', num(v(c.valueSAR)), label],
+    dayCard(v, label),
     ['التكلفة', num(v(c.costSAR)), label],
     ['ربح غير محقق', signed(v(unreal)), `${pctText(unrealPct)} من التكلفة الحالية`, cls(unreal)],
     ['ربح محقق', signed(v(realized)), `${pctText(realPct)} من تكلفة ما بِيع`, cls(realized)],
