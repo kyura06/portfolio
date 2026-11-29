@@ -69,6 +69,8 @@ form.tx label{display:flex;flex-direction:column;gap:4px;color:var(--mute);font-
     <button class="ghost" id="rep">تصدير تقرير</button>
     <button class="ghost" id="exp">تصدير نسخة</button>
     <button class="ghost" onclick="$('file').click()">استيراد</button>
+    <button class="ghost" onclick="$('fincsv').click()">استيراد بيانات مالية</button>
+    <input type="file" id="fincsv" accept=".csv,text/csv" hidden>
     <input type="file" id="file" accept=".json" hidden>
   </div>
 </header>
@@ -1492,10 +1494,75 @@ function renderDetail(c, v, label) {
     </div>`;
 }
 
+/* ----- استيراد البيانات المالية من ملف CSV بالقالب نفسه ----- */
+function parseCsv(text) {
+  const rows = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cur); cur = ''; }
+    else if (ch === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if (ch !== '\r') cur += ch;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim() !== ''));
+}
+
+function importFinCsv(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const rows = parseCsv(String(reader.result).replace(/^\uFEFF/, ''));
+      const head = rows[0].map(x => x.trim());
+      const cols = ['الرمز', 'النوع', 'الفترة', 'القائمة', 'البند', 'القيمة'].map(n => head.indexOf(n));
+      if (cols.includes(-1)) throw new Error('الترويسة لا تطابق القالب (الرمز, النوع, الفترة, القائمة, البند, القيمة)');
+      const nameMap = {};
+      for (const [stmt, s] of Object.entries(FIN_STMTS)) {
+        for (const [k, name] of s.items) nameMap[`${s.name}|${name}`] = [stmt, k];
+      }
+      const pending = [], skipped = [];
+      rows.slice(1).forEach((r, i) => {
+        const [sym, typeName, period, stmtName, itemName, valStr] = cols.map(c => (r[c] ?? '').trim());
+        const type = typeName === 'سنوي' ? 'annual' : typeName === 'ربع سنوي' ? 'quarterly' : null;
+        const hit = nameMap[`${stmtName}|${itemName}`];
+        const val = parseFloat(valStr);
+        if (!sym || !type || !period || !hit || isNaN(val)) { skipped.push(i + 2); return; }
+        pending.push({ sym, type, period, stmt: hit[0], key: hit[1], val });
+      });
+      if (!pending.length) { alert('لم تُقرأ أي قيمة صالحة من الملف.'); return; }
+      const syms = [...new Set(pending.map(p => p.sym))];
+      if (!confirm(`سيُستورد ${pending.length} قيمة لـ ${syms.length} شركة: ${syms.join('، ')}.\nالأسطر المتخطاة بسبب خطأ: ${skipped.length}${skipped.length ? ' (أرقام الأسطر: ' + skipped.slice(0, 20).join('، ') + ')' : ''}.\nتُحدَّث القيم المذكورة فقط، ولا تُحذف بقية الفترات. هل تريد المتابعة؟`)) return;
+      state.financials = state.financials || {};
+      for (const p of pending) {
+        const s = state.financials[p.sym] = state.financials[p.sym] || {};
+        const store = s[p.type] = s[p.type] || {};
+        const per = store[p.period] = store[p.period] || {};
+        per[p.stmt] = per[p.stmt] || {};
+        per[p.stmt][p.key] = p.val;
+      }
+      for (const s of syms) {
+        state.meta = state.meta || {};
+        state.meta[s] = { ...metaOf(s), finUpdated: today() };
+      }
+      save();
+      alert(`تم استيراد ${pending.length} قيمة.`);
+      render();
+    } catch (err) {
+      alert('تعذر قراءة الملف: ' + err.message);
+    }
+  };
+  reader.readAsText(file, 'utf-8');
+}
+
 /* ----- الأحداث ----- */
 function bind() {
   document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; render(); });
   $('tx-cancel').onclick = cancelEdit;
+  $('fincsv').onchange = e => { importFinCsv(e.target.files[0]); e.target.value = ''; };
   $('cur').onclick = () => { currency = currency === 'SAR' ? 'USD' : 'SAR'; render(); };
   $('meth').onchange = e => { method = e.target.value; render(); };
   $('txform').onsubmit = e => {
