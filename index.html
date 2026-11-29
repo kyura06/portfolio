@@ -1622,7 +1622,12 @@ function bind() {
       if (check.errors.length) { alert('الملف فيه أخطاء: ' + check.errors[0].msg); return; }
       if (!confirm('سيُستبدل الحالي بمحتوى الملف. نسخة احتياطية تلقائية ستُحفظ قبل ذلك. متابعة؟')) return;
       localStorage.setItem(STORE_KEY + '_backup_' + Date.now(), localStorage.getItem(STORE_KEY) || '');
-      state = { txs: d.txs, snapshots: [] };
+      state = {
+        txs: d.txs, snapshots: Array.isArray(d.snapshots) ? d.snapshots : [],
+        targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
+        financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
+        settings: d.settings || {}
+      };
       save(); render();
     } catch (_) { alert('ملف غير صالح'); }
     e.target.value = '';
