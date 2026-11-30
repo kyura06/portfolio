@@ -173,6 +173,7 @@ main section>.card{margin-bottom:8px}
   <button data-view="snaps">اللقطات</button>
   <button data-view="analysis">التحليل والملاحظات</button>
   <button data-view="entry">إدخال النتائج</button>
+  <button data-view="models">النماذج</button>
 </nav>
 <div class="status" id="errs"></div>
 
@@ -248,6 +249,7 @@ main section>.card{margin-bottom:8px}
   </section>
 
   <section data-sec="entry" hidden><div id="entry"></div></section>
+  <section data-sec="models" hidden><div id="models"></div></section>
   <section data-sec="detail" hidden>
     <div id="detail"></div>
   </section>
@@ -630,7 +632,7 @@ function load() {
       txs: d.txs, snapshots: d.snapshots || [],
       targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
       financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-      claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}
+      claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}
     };
   } catch (_) { /* بيانات تالفة: نبدأ من جديد دون انهيار */ }
   return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {}, meta: {}, forecasts: {}, claims: {}, insights: {}, settings: {} };
@@ -1926,7 +1928,7 @@ function bind() {
         txs: d.txs, snapshots: Array.isArray(d.snapshots) ? d.snapshots : [],
         targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
         financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-        claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}
+        claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}
       };
       save(); render();
     } catch (_) { alert('ملف غير صالح'); }
@@ -2133,6 +2135,295 @@ function renderEntry() {
   entCheckLive();
 }
 
+/* ----- قائمة النماذج التحليلية: تبويب مستقل بجانب إدخال النتائج ----- */
+// كل النماذج حسابات على البيانات المحفوظة. المدخلات اليدوية تُحفظ لكل شركة في state.models[sym].mdl
+let mdlSym = null;
+const MDL_NOTE = 'أدوات حسابية على ما تدخله من القوائم، وليست توصية. القرار لك.';
+
+function mdlGet(sym) { return modelsOf(sym).mdl || {}; }
+function mdlSet(sym, field, value) {
+  state.models = state.models || {};
+  const m = state.models[sym] = state.models[sym] || {};
+  m.mdl = { ...(m.mdl || {}), [field]: value };
+  save();
+  render();
+}
+
+function annualYears(sym) { return Object.keys(finStore(sym, 'annual')).sort(); }
+function fv(sym, y, stmt, item) { return finGet(sym, 'annual', y, stmt, item); }
+function lastOf(sym, stmt, item) {
+  for (const y of annualYears(sym).reverse()) { const v = fv(sym, y, stmt, item); if (v !== null) return { y, v }; }
+  return null;
+}
+function mktOf(sym) {
+  const price = prices[sym] ?? null;
+  const shares = metaOf(sym).shares || null;
+  return { price, shares, mcap: price !== null && shares ? price * shares / 1e6 : null };
+}
+const pctTxt = x => x === null || x === undefined || Number.isNaN(x) ? '—' : signed(x, 1) + '%';
+
+// DCF للتدفق الحر (يُعامل كنقد يخص المساهمين): نمو n سنوات ثم نمو دائم. النتيجة بالمليون ريال
+function dcfEquity(fcf0, g1, gT, r, n = 5) {
+  if (fcf0 === null || fcf0 <= 0 || r <= gT) return null;
+  let pv = 0, f = fcf0;
+  for (let t = 1; t <= n; t++) { f *= 1 + g1; pv += f / Math.pow(1 + r, t); }
+  pv += (f * (1 + gT) / (r - gT)) / Math.pow(1 + r, n);
+  return pv;
+}
+
+// النمو السنوي الذي يجعل DCF مساوياً للقيمة السوقية (تنصيف رقمي)
+function impliedGrowth(fcf0, gT, r, target) {
+  if (target === null || target <= 0) return null;
+  const f = g => { const e = dcfEquity(fcf0, g, gT, r); return e === null ? null : e - target; };
+  let lo = -0.5, hi = 1.0, flo = f(lo), fhi = f(hi);
+  if (flo === null || fhi === null || flo * fhi > 0) return null;
+  for (let i = 0; i < 100; i++) {
+    const mid = (lo + hi) / 2, fm = f(mid);
+    if (fm === null) return null;
+    if (flo * fm <= 0) { hi = mid; fhi = fm; } else { lo = mid; flo = fm; }
+  }
+  return (lo + hi) / 2;
+}
+
+// اختبارات Piotroski التسعة. الاختبار الذي تنقصه بيانات يُعرض ولا يُحسب في المجموع
+function pioTests(sym, M) {
+  const ys = annualYears(sym);
+  if (ys.length < 2) return null;
+  const y1 = ys[ys.length - 1], y0 = ys[ys.length - 2];
+  const T = [];
+  const add = (name, ok) => T.push({ name, ok });
+  const ratio = (y, a, b) => { const x = fv(sym, y, a[0], a[1]), z = fv(sym, y, b[0], b[1]); return x !== null && z ? x / z : null; };
+  const roa = y => { const n = fv(sym, y, 'income', 'net'), a = fv(sym, y, 'balance', 'assets'); return n !== null && a ? n / a : null; };
+  const r1 = roa(y1), r0 = roa(y0);
+  const cfo1 = fv(sym, y1, 'cash', 'ops'), net1 = fv(sym, y1, 'income', 'net');
+  add('ROA موجب', r1 === null ? null : r1 > 0);
+  add('التدفق التشغيلي موجب', cfo1 === null ? null : cfo1 > 0);
+  add('ROA أعلى من السنة السابقة', r1 === null || r0 === null ? null : r1 > r0);
+  add('التدفق التشغيلي أعلى من صافي الربح', cfo1 === null || net1 === null ? null : cfo1 > net1);
+  const lev1 = ratio(y1, ['balance', 'debt'], ['balance', 'assets']), lev0 = ratio(y0, ['balance', 'debt'], ['balance', 'assets']);
+  add('الديون ÷ الأصول انخفضت (بديل عن الديون طويلة الأجل)', lev1 === null || lev0 === null ? null : lev1 < lev0);
+  add('نسبة التداول تحسنت (من مدخلاتك)', M.ca != null && M.ca0 != null && M.cl > 0 && M.cl0 > 0 ? (M.ca / M.cl) > (M.ca0 / M.cl0) : null);
+  add('لم تُصدر أسهم جديدة (غير متاح: عدد الأسهم قيمة واحدة)', null);
+  const gm1 = ratio(y1, ['income', 'gross'], ['income', 'rev']), gm0 = ratio(y0, ['income', 'gross'], ['income', 'rev']);
+  add('هامش الربح الإجمالي تحسن', gm1 === null || gm0 === null ? null : gm1 > gm0);
+  const at1 = ratio(y1, ['income', 'rev'], ['balance', 'assets']), at0 = ratio(y0, ['income', 'rev'], ['balance', 'assets']);
+  add('دوران الأصول تحسن', at1 === null || at0 === null ? null : at1 > at0);
+  const avail = T.filter(t => t.ok !== null);
+  return { tests: T, score: avail.filter(t => t.ok).length, total: avail.length, y1, y0 };
+}
+
+// Altman Z-Score (الصيغة الأصلية للشركات الصناعية المدرجة)
+function altmanZ(sym, M, mk) {
+  const y = annualYears(sym).slice(-1)[0];
+  if (!y) return { missing: ['القوائم السنوية'] };
+  const ta = fv(sym, y, 'balance', 'assets'), tl = fv(sym, y, 'balance', 'liab');
+  const rev = fv(sym, y, 'income', 'rev'), ebit = fv(sym, y, 'income', 'opinc');
+  const miss = [];
+  if (ta === null || ta === 0) miss.push('إجمالي الأصول');
+  if (tl === null) miss.push('إجمالي المطلوبات');
+  if (rev === null) miss.push('الإيرادات');
+  if (ebit === null) miss.push('دخل التشغيل');
+  if (M.ca == null || M.cl == null) miss.push('الأصول والمطلوبات المتداولة (يدوي)');
+  if (M.re == null) miss.push('الأرباح المبقاة (يدوي)');
+  if (mk.mcap === null) miss.push('السعر وعدد الأسهم');
+  if (miss.length) return { missing: miss };
+  const X = [(M.ca - M.cl) / ta, M.re / ta, ebit / ta, mk.mcap / tl, rev / ta];
+  const Z = 1.2 * X[0] + 1.4 * X[1] + 3.3 * X[2] + 0.6 * X[3] + 1.0 * X[4];
+  const zone = Z > 2.99 ? 'منطقة آمنة (فوق 2.99)' : Z >= 1.81 ? 'منطقة رمادية (1.81 – 2.99)' : 'منطقة ضغط (تحت 1.81)';
+  return { Z, zone, X };
+}
+
+function mdlCard(title, explain, body) {
+  return `<div class="card"><h3>${title}</h3>
+    <details><summary>ما أفعله وما فائدته</summary><small class="empty">${explain}</small></details>
+    ${body}</div>`;
+}
+
+function renderModels() {
+  const syms = entSymbols();
+  if (!syms.length) { $('models').innerHTML = '<p class="empty">أضف أصلاً أولاً، ثم تظهر هنا نماذج التحليل.</p>'; return; }
+  if (!mdlSym || !syms.includes(mdlSym)) mdlSym = syms[0];
+  const sym = mdlSym;
+  const M = mdlGet(sym);
+  const mk = mktOf(sym);
+  const years = annualYears(sym);
+  const sec = sectorOf(sym);
+  const sel = `<select onchange="mdlSym=this.value; render()">${syms.map(s => `<option value="${esc(s)}" ${s === sym ? 'selected' : ''}>${esc(s)} ${esc(metaOf(s).name || '')}</option>`).join('')}</select>`;
+  const mIn = (field, val, label, step = 'any') =>
+    `<label>${label}<input type="number" step="${step}" value="${val ?? ''}" onchange="mdlSet('${sym}','${field}',this.value===''?null:Number(this.value))"></label>`;
+  const N = (x, d = 1) => (x === null || x === undefined || Number.isNaN(x) ? '—' : num(x, d));
+  const head = `<div class="card">
+    <div class="head"><h3 style="margin:0">نماذج التحليل</h3><label>الشركة ${sel}</label>
+      <small class="empty">${years.length ? 'السنوات المتاحة: ' + years.join('، ') : 'لا توجد قوائم سنوية لهذه الشركة بعد. أدخلها من تبويب إدخال النتائج أو من ملف CSV.'}</small></div>
+    <small class="empty">${MDL_NOTE} السعر: ${mk.price === null ? 'غير متوفر' : num(mk.price)}، عدد الأسهم: ${mk.shares ? num(mk.shares, 0) : 'غير محدد'}، القطاع: ${esc(sec)}.</small>
+    ${/بنوك|مصارف|تأمين/.test(sec) ? '<small class="warn">القطاع مالي: EV والتدفق الحر وAltman لا تناسبه بالشكل نفسه. استخدم P/B وROE.</small>' : ''}
+  </div>`;
+
+  if (!years.length) { $('models').innerHTML = head; return; }
+
+  // 1) DCF مع القيمة النهائية وجدول الحساسية
+  const fcfL = lastOf(sym, 'cash', 'fcf');
+  const fcfC = cagrOf(sym, 'cash', 'fcf');
+  const dr = M.dr ?? 10, dgT = M.dgT ?? 3;
+  const dg1 = M.dg1 ?? (fcfC === null ? 5 : Math.max(-10, Math.min(15, +fcfC.toFixed(1))));
+  const r = dr / 100, gT = dgT / 100, g1 = dg1 / 100;
+  const f0 = fcfL ? fcfL.v : null;
+  const eqV = dcfEquity(f0, g1, gT, r);
+  const perShare = eqV !== null && mk.shares ? eqV * 1e6 / mk.shares : null;
+  const upside = perShare !== null && mk.price ? (perShare - mk.price) / mk.price * 100 : null;
+  const f5 = f0 !== null ? f0 * Math.pow(1 + g1, 5) : null;
+  const tv5 = f5 !== null && r > gT ? f5 * (1 + gT) / (r - gT) : null;
+  const sensRows = [-2, -1, 0, 1, 2].map(d => {
+    const rr = dr + d;
+    const cells = [-1, 0, 1].map(e => {
+      const x = dcfEquity(f0, g1, (dgT + e) / 100, rr / 100);
+      const ps = x !== null && mk.shares ? x * 1e6 / mk.shares : null;
+      return `<td>${ps === null ? '—' : num(ps, 2)}</td>`;
+    }).join('');
+    return `<tr><td>${rr}%</td>${cells}</tr>`;
+  }).join('');
+  const dcfBody = `
+    <div class="targets">
+      ${mIn('dr', dr, 'معدل الخصم %')}
+      ${mIn('dgT', dgT, 'النمو الدائم %')}
+      ${mIn('dg1', dg1, 'نمو التدفق 5 سنوات %')}
+    </div>
+    ${f0 !== null && f0 <= 0 ? '<small class="neg">التدفق الحر الأخير سالب أو صفر، لذلك لا يصلح DCF بهذه الصورة.</small>' : ''}
+    <div class="line"><span>التدفق الحر الأخير ${fcfL ? fcfL.y : ''} (م ريال)</span><b>${N(f0)}</b></div>
+    <div class="line"><span>القيمة النهائية بنهاية السنة 5 (م ريال)</span><b>${N(tv5)}</b></div>
+    <div class="line"><span>القيمة العادلة للسهم</span><b>${N(perShare, 2)}</b> <span class="${cls(upside)}">${pctTxt(upside)} عن السعر</span></div>
+    <table class="mini"><tr><th>الخصم ↓ / النمو ←</th>${[-1, 0, 1].map(e => `<th>${dgT + e}%</th>`).join('')}</tr>${sensRows}</table>
+    <div class="tools"><button class="ghost" onclick="mdlSet('${sym}','dg1',null)">نمو تلقائي</button></div>`;
+  const dcfCard = mdlCard('التدفق النقدي المخصوم (DCF)',
+    'ما أفعله: أدخل معدل الخصم والنمو الدائم، ويحسب التطبيق نمو التدفق الحر لخمس سنوات من القوائم (يمكنك تغييره). الفائدة: يحوّل توقعك للنقد المستقبلي إلى قيمة اليوم للسهم، والجدول يبيّن أثر تغيير الافتراضات. التدفق الحر هنا يُعامل كنقد يخص المساهمين. القيمة النهائية = التدفق بعد خمس سنوات × (1 + النمو الدائم) ÷ (الخصم − النمو الدائم).',
+    dcfBody);
+
+  // 2) النمو المعكوس
+  const impl = fcfL && mk.mcap ? impliedGrowth(f0, gT, r, mk.mcap) : null;
+  const revCard = mdlCard('النمو الذي يبرره السعر (DCF المعكوس)',
+    'ما أفعله: لا تُدخل شيئاً. يحسب التطبيق النمو السنوي للتدفق الحر الذي يجعل DCF يساوي القيمة السوقية الحالية، بنفس معدل الخصم والنمو الدائم. الفائدة: تعرف ما الذي يتوقعه السعر، وتقارنه بتوقعك.',
+    `<div class="line"><span>النمو السنوي المطلوب للسنوات الخمس</span><b>${impl === null ? '—' : num(impl * 100, 1) + '%'}</b></div>
+     ${impl === null ? `<small class="empty">${mk.mcap === null ? 'يحتاج السعر وعدد الأسهم' : 'يحتاج تدفقاً حراً موجباً'}</small>` : ''}`);
+
+  // 3) DuPont
+  const dupRows = years.slice(-4).reverse().map(y => {
+    const rev = fv(sym, y, 'income', 'rev'), net = fv(sym, y, 'income', 'net');
+    const ast = fv(sym, y, 'balance', 'assets'), eqy = fv(sym, y, 'balance', 'equity');
+    if (rev === null || net === null || !rev || !ast || !eqy) return `<tr><td>${y}</td><td colspan="5" class="empty">بيانات ناقصة</td></tr>`;
+    const nm = net / rev * 100, at = rev / ast, em = ast / eqy;
+    const declared = fv(sym, y, 'ratios', 'roe');
+    return `<tr><td>${y}</td><td>${N(nm)}%</td><td>${N(at, 2)}×</td><td>${N(em, 2)}×</td><td>${N(nm * at * em)}%</td><td>${declared === null ? '—' : N(declared) + '%'}</td></tr>`;
+  }).join('');
+  const dupCard = mdlCard('تحليل DuPont للعائد على حقوق الملكية',
+    'ما أفعله: لا تُدخل شيئاً. يفكك ROE إلى هامش الربح × دوران الأصول × الرافعة. الفائدة: إذا ارتفع ROE بسبب الرافعة وليس الربحية، فالتحسن أضعف مما يبدو، وهذا يظهر هنا.',
+    `<table class="mini"><tr><th>السنة</th><th>هامش الربح</th><th>دوران الأصول</th><th>الرافعة</th><th>ROE محسوب</th><th>ROE المعلن</th></tr>${dupRows}</table>`);
+
+  // 4) النمو المركّب
+  const growthItems = [['الإيرادات', 'income', 'rev'], ['صافي الربح', 'income', 'net'], ['ربحية السهم', 'income', 'eps'], ['التدفق التشغيلي', 'cash', 'ops'], ['التدفق الحر', 'cash', 'fcf']];
+  const growthRows = growthItems.map(([label, stmt, item]) => {
+    const last = lastOf(sym, stmt, item);
+    const c = cagrOf(sym, stmt, item);
+    return `<tr><td>${label}</td><td>${last ? finFmt(item, last.v) : '—'}</td><td class="${cls(c)}">${c === null ? '—' : signed(c, 1) + '%'}</td></tr>`;
+  }).join('');
+  const growthCard = mdlCard('النمو المركّب (CAGR)',
+    'ما أفعله: لا تُدخل شيئاً. يحسب معدل النمو السنوي المركّب بين أول وآخر سنة موجبة لكل بند. الفائدة: يبين النمو الحقيقي عبر السنوات، ويكشف إن كان مستمراً أم قفزة في سنة واحدة.',
+    `<table class="mini"><tr><th>البند</th><th>آخر قيمة</th><th>النمو السنوي المركّب</th></tr>${growthRows}</table>`);
+
+  // 5) جودة الأرباح
+  const qRows = years.slice(-4).reverse().map(y => {
+    const net = fv(sym, y, 'income', 'net'), ops = fv(sym, y, 'cash', 'ops'), fcf = fv(sym, y, 'cash', 'fcf'), ast = fv(sym, y, 'balance', 'assets');
+    const conv = net !== null && net !== 0 && ops !== null ? ops / net : null;
+    const acc = net !== null && ops !== null && ast ? (net - ops) / ast * 100 : null;
+    const verdict = conv === null ? '—' : conv >= 1 ? '<span class="pos">النقد يغطي الربح</span>' : '<span class="neg">النقد أقل من الربح</span>';
+    return `<tr><td>${y}</td><td>${conv === null ? '—' : N(conv, 2) + '×'}</td><td>${net && fcf !== null ? N(fcf / net, 2) + '×' : '—'}</td><td>${acc === null ? '—' : N(acc) + '%'}</td><td>${verdict}</td></tr>`;
+  }).join('');
+  const qualityCard = mdlCard('جودة الأرباح',
+    'ما أفعله: لا تُدخل شيئاً. يقارن النقد التشغيلي والتدفق الحر بصافي الربح، والاستحقاقات تقيس الفرق بين الربح الورقي والنقد. الفائدة: إذا كان النقد أقل من الربح بشكل متكرر، فالأرباح المعلنة قد تكون ورقية (مخصصات أو استحقاقات).',
+    `<table class="mini"><tr><th>السنة</th><th>التشغيلي ÷ الربح</th><th>الحر ÷ الربح</th><th>الاستحقاقات ÷ الأصول</th><th>الحكم</th></tr>${qRows}</table>`);
+
+  // 6) المضاعفات والعوائد
+  const ebitda = lastOf(sym, 'ratios', 'ebitda');
+  const nd = lastOf(sym, 'balance', 'netdebt');
+  const ev = mk.mcap !== null && nd ? mk.mcap + nd.v : null;
+  const eps = lastOf(sym, 'income', 'eps');
+  const eqL = lastOf(sym, 'balance', 'equity');
+  const bvps = eqL && mk.shares ? eqL.v * 1e6 / mk.shares : null;
+  const divL = lastOf(sym, 'cash', 'div');
+  const multBody = `
+    <div class="line"><span>القيمة السوقية (م ريال)</span><b>${N(mk.mcap)}</b></div>
+    <div class="line"><span>قيمة المنشأة EV = السوقية + صافي الدين</span><b>${N(ev)}</b></div>
+    <div class="line"><span>EV ÷ EBITDA</span><b>${ebitda && ev && ebitda.v > 0 ? N(ev / ebitda.v, 2) + '×' : '—'}</b></div>
+    <div class="line"><span>عائد التدفق الحر</span><b>${lastOf(sym, 'cash', 'fcf') && mk.mcap ? N(lastOf(sym, 'cash', 'fcf').v / mk.mcap * 100, 2) + '%' : '—'}</b></div>
+    <div class="line"><span>عائد التوزيعات النقدية</span><b>${divL && mk.mcap ? N(divL.v / mk.mcap * 100, 2) + '%' : '—'}</b></div>
+    <div class="line"><span>P/E و P/B</span><b>${eps && eps.v > 0 && mk.price ? N(mk.price / eps.v, 2) : '—'} / ${bvps && mk.price ? N(mk.price / bvps, 2) : '—'}</b></div>`;
+  const multCard = mdlCard('مضاعفات القيمة والعوائد',
+    'ما أفعله: لا تُدخل شيئاً. يحسب قيمة المنشأة ومضاعفها على EBITDA، وعائد التدفق الحر والتوزيعات، ومكرري الربحية والقيمة الدفترية. الفائدة: مقاييس سريعة لمقارنة السعر بالأرباح والنقد والأصول. EV/EBITDA مناسب للشركات كثيفة رأس المال.',
+    multBody);
+
+  // 7) القيمة العادلة السريعة
+  const peAvgArr = years.map(y => fv(sym, y, 'ratios', 'pe')).filter(v => v !== null && v > 0);
+  const peAvg = peAvgArr.length ? peAvgArr.reduce((a, b) => a + b, 0) / peAvgArr.length : null;
+  const band = peAvg !== null && eps && eps.v > 0 ? peAvg * eps.v : null;
+  const graham = eps && eps.v > 0 && bvps && bvps > 0 ? Math.sqrt(22.5 * eps.v * bvps) : null;
+  const pe = mk.price && eps && eps.v > 0 ? mk.price / eps.v : null;
+  const pegG = modelsOf(sym).peg && modelsOf(sym).peg.growth !== undefined ? modelsOf(sym).peg.growth : cagrOf(sym, 'income', 'eps');
+  const pegyG = modelsOf(sym).pegy && modelsOf(sym).pegy.growth !== undefined ? modelsOf(sym).pegy.growth : pegG;
+  const pegyY = modelsOf(sym).pegy && modelsOf(sym).pegy.yield !== undefined ? modelsOf(sym).pegy.yield : latestRatio(sym, 'divy');
+  const peg = pe !== null && pegG !== null && pegG > 0 ? pe / pegG : null;
+  const pegyDen = pegyG !== null && pegyY !== null ? pegyG + pegyY : null;
+  const pegy = pe !== null && pegyDen !== null && pegyDen > 0 ? pe / pegyDen : null;
+  const fairBody = `
+    <div class="line"><span>متوسط P/E التاريخي × آخر ربحية</span><b>${N(band, 2)}</b> <span class="${cls(band && mk.price ? (band - mk.price) : null)}">${band && mk.price ? pctTxt((band - mk.price) / mk.price * 100) : ''}</span></div>
+    <div class="line"><span>رقم جراهام √(22.5 × الربحية × القيمة الدفترية)</span><b>${N(graham, 2)}</b> <span class="${cls(graham && mk.price ? (graham - mk.price) : null)}">${graham && mk.price ? pctTxt((graham - mk.price) / mk.price * 100) : ''}</span></div>
+    <div class="line"><span>PEG = P/E ÷ نمو الربحية</span><b>${N(peg, 2)}</b></div>
+    <div class="line"><span>PEGY = P/E ÷ (نمو الربحية + عائد التوزيعات)</span><b>${N(pegy, 2)}</b></div>
+    <small class="empty">PEG وPEGY يُعدلان من بطاقة الشركة في صفحة الأصل.</small>`;
+  const fairCard = mdlCard('القيمة العادلة السريعة وPEG',
+    'ما أفعله: لا تُدخل شيئاً هنا. يحسب التطبيق متوسط مكرر الربحية التاريخي مضروباً في آخر ربحية، ورقم جراهام، وPEG وPEGY. الفائدة: نقاط مقارنة سريعة للتأكد من تقديرك، وليست قيمة نهائية.',
+    fairBody);
+
+  // 8) Piotroski
+  const pio = pioTests(sym, M);
+  const pioBody = pio ? `
+    <div class="line"><span>المجموع</span><b>${pio.score} من ${pio.total} متاح</b></div>
+    <table class="mini">${pio.tests.map(t => `<tr><td>${t.name}</td><td>${t.ok === null ? '<span class="empty">غير متاح</span>' : t.ok ? '<span class="pos">اجتاز</span>' : '<span class="neg">لم يجتز</span>'}</td></tr>`).join('')}</table>
+    <small class="empty">الاختبار الذي يعتمد على بيانات يدوية يظهر بعد إدخال نسبة التداول أدناه.</small>` : '<small class="empty">يحتاج سنتين على الأقل من القوائم.</small>';
+  const pioCard = mdlCard('Piotroski F-Score',
+    'ما أفعله: أدخل نسبة التداول للسنتين أدناه، فيجري التطبيق تسعة اختبارات ويعطيك نقطة لكل اجتياز. الفائدة: ترتيب سريع لقوة الشركة المالية وتحسنها. الاختبارات الناقصة تُستبعد من المجموع وتُعرض كذلك. 7 من 9 أو أكثر تعد قوية عادةً، و3 أو أقل ضعيفة.',
+    pioBody);
+
+  // 9) Altman
+  const alt = altmanZ(sym, M, mk);
+  const altBody = alt.missing
+    ? `<small class="empty">تنقص: ${alt.missing.join('، ')}</small>`
+    : `<div class="line"><span>Z-Score</span><b>${N(alt.Z, 2)}</b></div><div class="line"><span>الحكم</span><span>${alt.zone}</span></div>`;
+  const altCard = mdlCard('Altman Z-Score (خطر الضائقة)',
+    'ما أفعله: أدخل رأس المال العامل (الأصول المتداولة والمطلوبات المتداولة) والأرباح المبقاة من القوائم أدناه. الفائدة: مؤشر تقريبي لخطر الضائقة المالية، والمنطقة الرمادية أو الضاغطة تستحق مراجعة الديون والسيولة. النموذج معد للشركات الصناعية، وليس مناسباً للبنوك.',
+    altBody);
+
+  // 10) السيولة والديون + المدخلات اليدوية
+  const deL = lastOf(sym, 'ratios', 'de');
+  const ndE = ebitda && nd && ebitda.v > 0 ? nd.v / ebitda.v : null;
+  const icov = lastOf(sym, 'income', 'opinc') && M.interest ? lastOf(sym, 'income', 'opinc').v / M.interest : null;
+  const cur = M.ca != null && M.cl > 0 ? M.ca / M.cl : null;
+  const debtCard = mdlCard('السيولة والديون',
+    'ما أفعله: أدخل بنود القوائم التي لا يحفظها التطبيق من ملف CSV: الأصول والمطلوبات المتداولة للسنتين، والأرباح المبقاة، ومصروف الفائدة. الفائدة: تغطية الفائدة تبين هل الربح التشغيلي يكفي للفوائد، وصافي الدين إلى EBITDA يبين عدد سنوات السداد التقريبي.',
+    `<div class="line"><span>نسبة التداول</span><b>${N(cur, 2)}</b></div>
+     <div class="line"><span>الديون إلى حقوق الملكية</span><b>${deL ? N(deL.v) + '%' : '—'}</b></div>
+     <div class="line"><span>صافي الدين ÷ EBITDA</span><b>${N(ndE, 2)}</b></div>
+     <div class="line"><span>تغطية الفائدة (دخل التشغيل ÷ الفائدة)</span><b>${N(icov, 2)}</b></div>
+     <div class="targets" style="margin-top:8px">
+       ${mIn('ca', M.ca, 'الأصول المتداولة (آخر سنة)')}
+       ${mIn('cl', M.cl, 'المطلوبات المتداولة (آخر سنة)')}
+       ${mIn('ca0', M.ca0, 'الأصول المتداولة (السنة السابقة)')}
+       ${mIn('cl0', M.cl0, 'المطلوبات المتداولة (السابقة)')}
+       ${mIn('re', M.re, 'الأرباح المبقاة (آخر سنة)')}
+       ${mIn('interest', M.interest, 'مصروف الفائدة (آخر سنة)')}
+     </div>`);
+
+  $('models').innerHTML = head + `<div class="grid2">${dcfCard}${revCard}${dupCard}${growthCard}${qualityCard}${multCard}${fairCard}${pioCard}${altCard}${debtCard}</div>`;
+}
+
 /* ----- العرض ----- */
 function render() {
   ensureSnapshots();
@@ -2157,6 +2448,7 @@ function render() {
   if (view === 'analysis') renderAnalysis(c, v, label);
   if (view === 'detail') renderDetail(c, v, label);
   if (view === 'entry') renderEntry();
+  if (view === 'models') renderModels();
   if (c.errors.length) $('errs').textContent = 'تنبيه: ' + c.errors.length + ' عملية بها خلل وتم تجاهلها';
   else $('errs').textContent = '';
 }
