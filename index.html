@@ -237,6 +237,11 @@ main section>.card{margin-bottom:8px}
         <button type="button" id="tx-cancel" class="ghost" hidden>إلغاء التعديل</button>
       </form>
     </div>
+    <div class="card">
+      <button type="button" class="ghost" onclick="document.getElementById('txFile').click()">استيراد صفقات من ملف CSV</button>
+      <input type="file" id="txFile" accept=".csv,text/csv" hidden onchange="txImportPick(this.files[0])">
+      <div id="txImport"></div>
+    </div>
     <div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <input id="txSearch" type="search" placeholder="ابحث في الصفقات: رمز، اسم، نوع، تاريخ، ملاحظة..." oninput="filterTxs(this.value)" style="flex:1;min-width:200px">
       <small id="txCount" class="empty"></small>
@@ -2821,6 +2826,92 @@ function renderAssets(c, v, label) {
       <td>${h.value === null ? '—' : num(v(h.value))}</td>
       <td>${h.weight === null ? '—' : num(h.weight, 1) + '%'}</td>
     </tr>`).join('');
+}
+
+/* ----- استيراد الصفقات من ملف CSV بصيغة الوساطة (#، النوع، التاريخ والوقت، الرمز، ...) ----- */
+const TRADE_COLS = { no: '#', side: 'النوع', dt: 'التاريخ والوقت', sym: 'الرمز', name: 'اسم الشركة', qty: 'الكمية', total: 'السعر الإجمالي (ريال)', fee: 'العمولة (ريال)', vat: 'ضريبة القيمة المضافة (ريال)' };
+let pendingTrades = null;
+
+// يحوّل الملف إلى صفقات. السعر الإجمالي يُقسم على الكمية، ويُعدَّل فرق التقريب في العمولة
+// حتى يطابق إجمالي التكلفة أو العائد في الملف بالهللة تماماً
+function tradesFromCsv(text, baseId) {
+  const rows = parseCsv(text.replace(/^﻿/, '')).filter(r => r.some(c => String(c).trim() !== ''));
+  if (!rows.length) throw new Error('الملف فارغ');
+  const head = rows[0].map(h => String(h).trim());
+  const ix = {};
+  for (const [k, name] of Object.entries(TRADE_COLS)) {
+    ix[k] = head.indexOf(name);
+    if (ix[k] < 0) throw new Error(`عمود مفقود في الملف: ${name}`);
+  }
+  const SIDE = { 'شراء': 'buy', 'بيع': 'sell' };
+  const trades = [], errors = [];
+  rows.slice(1).forEach((r, k) => {
+    const line = k + 2;
+    const no = String(r[ix.no] || '').trim() || String(line);
+    const side = SIDE[String(r[ix.side] || '').trim()];
+    const m = /^(\d{2})-(\d{2})-(\d{4})/.exec(String(r[ix.dt] || '').trim());
+    const sym = String(r[ix.sym] || '').trim();
+    const qty = Number(r[ix.qty]), total = Number(r[ix.total]);
+    const comm = Number(r[ix.fee] || 0), vat = Number(r[ix.vat] || 0);
+    if (!side || !m || !sym || !(qty > 0) || !(total >= 0) || !Number.isFinite(comm) || !Number.isFinite(vat)) {
+      errors.push(`سطر ${line}: بيانات غير صالحة`); return;
+    }
+    const priceC = Math.round(total / qty * 100);           // سعر الوحدة بالهللة كما يحسبه المحرك
+    const totalC = Math.round(total * 100);
+    const commVatC = Math.round(comm * 100) + Math.round(vat * 100);
+    const grossC = Math.round(qty * priceC);
+    const feeC = side === 'buy' ? totalC + commVatC - grossC : grossC - totalC + commVatC;
+    if (feeC < 0) { errors.push(`سطر ${line}: لا يمكن ضبط التكلفة بدقة`); return; }
+    trades.push({
+      id: baseId + k, date: `${m[3]}-${m[2]}-${m[1]}`, side, symbol: sym,
+      name: String(r[ix.name] || '').trim() || sym, type: 'stock', currency: 'SAR',
+      qty, price: priceC / 100, fee: feeC / 100, src: `trades-csv:${no}`
+    });
+  });
+  return { trades, errors };
+}
+
+function txKey(t) { return `${t.date}|${t.symbol}|${t.side}|${t.qty}|${Math.round(t.price * 100)}`; }
+
+function txImportPick(file) {
+  const box = document.getElementById('txImport');
+  if (!file) return;
+  file.text().then(text => {
+    const { trades, errors } = tradesFromCsv(text, Date.now());
+    const haveSrc = new Set(state.txs.map(t => t.src).filter(Boolean));
+    const haveKey = new Set(state.txs.filter(t => t.side === 'buy' || t.side === 'sell').map(txKey));
+    const fresh = trades.filter(t => !haveSrc.has(t.src) && !haveKey.has(txKey(t)));
+    const replayErrs = ENGINE.replay([...state.txs, ...fresh]).errors;
+    const freshIds = new Set(fresh.map(t => t.id));
+    const bad = replayErrs.filter(e => freshIds.has(e.id)).map(e => e.msg);
+    pendingTrades = fresh.length && !bad.length && !errors.length ? fresh : null;
+    const problems = [...errors, ...bad];
+    box.innerHTML = `<div class="card">
+      <div><b>قرأ الملف ${trades.length} صفقة</b> · جديدة: <b>${fresh.length}</b> · موجودة مسبقاً (لن تُضاف): ${trades.length - fresh.length}</div>
+      ${problems.length ? `<p class="warn">لن تُضاف الصفقات قبل إصلاح هذه الأخطاء:<br>${problems.map(esc).join('<br>')}</p>` : ''}
+      <div class="tools" style="margin-top:8px">
+        <button ${pendingTrades ? '' : 'disabled'} onclick="txImportConfirm()">إضافة ${pendingTrades ? pendingTrades.length : 0} صفقة</button>
+        <button class="ghost" onclick="txImportCancel()">إلغاء</button>
+      </div></div>`;
+  }).catch(e => { box.innerHTML = `<p class="warn">${esc(e.message)}</p>`; });
+}
+
+function txImportConfirm() {
+  if (!pendingTrades) return;
+  state.txs.push(...pendingTrades);
+  state.meta = state.meta || {};
+  for (const t of pendingTrades) if (!metaOf(t.symbol).name) state.meta[t.symbol] = { ...metaOf(t.symbol), name: t.name };
+  pendingTrades = null;
+  document.getElementById('txImport').innerHTML = '';
+  document.getElementById('txFile').value = '';
+  save();
+  render();
+}
+
+function txImportCancel() {
+  pendingTrades = null;
+  document.getElementById('txImport').innerHTML = '';
+  document.getElementById('txFile').value = '';
 }
 
 // بحث في الصفقات: كل كلمة في البحث يجب أن تطابق حقلاً من الصفقة (الرمز، الاسم، النوع، التاريخ، العملة، الملاحظة، الأرقام)
