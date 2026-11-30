@@ -1753,6 +1753,42 @@ function renderForecastSection(sym) {
 }
 
 // ----- صفحة الأصل -----
+// فترات الرسم البياني للسعر في صفحة الأصل
+const DETAIL_RANGES = [['3M', '3 أشهر', 91], ['6M', '6 أشهر', 182], ['1Y', 'سنة', 365], ['5Y', '5 سنوات', 1826]];
+let detailRange = '1Y';
+function setDetailRange(k) { detailRange = k; render(); }
+
+// رسم سعر بمحور أفقي فيه ستة تواريخ، ومحور رأسي فيه ثلاث قيم
+function priceSvg(points, mode = 'md') {
+  const W = 600, H = 220, padL = 56, padR = 10, padT = 10, padB = 26;
+  const t0 = Date.parse(points[0].date), t1 = Date.parse(points[points.length - 1].date);
+  const ys = points.map(p => p.y);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const span = maxY - minY || 1;
+  const xOf = f => padL + f * (W - padL - padR);
+  const Y = v => padT + (1 - (v - minY) / span) * (H - padT - padB);
+  const path = points.map((p, i) => {
+    const f = t1 === t0 ? 0 : (Date.parse(p.date) - t0) / (t1 - t0);
+    return `${i ? 'L' : 'M'}${xOf(f).toFixed(1)},${Y(p.y).toFixed(1)}`;
+  }).join(' ');
+  const yTicks = [0, 0.5, 1].map(f => {
+    const v = minY + f * span, yy = Y(v).toFixed(1);
+    return `<line x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}" stroke="#2A2F3F" stroke-dasharray="2 4"/>
+      <text x="4" y="${(Y(v) + 4).toFixed(1)}" font-size="11" fill="#8E93A8">${num(v, 2)}</text>`;
+  }).join('');
+  const label = t => {
+    const d = new Date(t).toISOString().slice(0, 10);
+    return mode === 'ym' ? d.slice(0, 7) : d.slice(5);
+  };
+  const N = 6;
+  const xTicks = Array.from({ length: N }, (_, i) => {
+    const f = i / (N - 1);
+    const anchor = i === 0 ? 'start' : i === N - 1 ? 'end' : 'middle';
+    return `<text x="${xOf(f).toFixed(1)}" y="${H - 8}" font-size="11" fill="#8E93A8" text-anchor="${anchor}">${label(t0 + (t1 - t0) * f)}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">${yTicks}${xTicks}<path d="${path}" fill="none" stroke="#2F7BFF" stroke-width="2"/></svg>`;
+}
+
 function renderDetail(c, v, label) {
   const sym = detailSym;
   if (!sym) { $('detail').innerHTML = '<p class="empty">اختر أصلاً من جدول الأصول.</p>'; return; }
@@ -1769,10 +1805,16 @@ function renderDetail(c, v, label) {
     return `<div class="card"><small>${name}</small><b class="${cls(r)}">${r === null ? '—' : signed(r, 2) + '%'}</b></div>`;
   }).join('');
 
-  const yr = sliceYear(sym);
-  const chart = yr.length > 1
-    ? `<div class="chart-wrap chart-sm">${lineSvg(yr.map(p => ({ date: p.date, y: p.y })))}</div>`
-    : '<p class="empty">لا توجد سلسلة تاريخية كافية لرسم الأداء</p>';
+  // الرسم البياني للسعر: فترة قابلة للتغيير، وستة تواريخ على المحور الأفقي
+  const rng = DETAIL_RANGES.find(r => r[0] === detailRange) || DETAIL_RANGES[2];
+  const hs = histStore[sym];
+  const cutoff = daysAgo(rng[2]);
+  const series = hs ? hs.dates.map((d, i) => ({ date: d, y: hs.closes[i] })).filter(p => p.date >= cutoff) : [];
+  const chart = series.length > 1
+    ? `<div class="chart-wrap chart-sm">${priceSvg(series, rng[2] > 400 ? 'ym' : 'md')}</div>`
+    : '<p class="empty">لا توجد أسعار تاريخية كافية لهذه الفترة بعد</p>';
+  const rangeBtns = DETAIL_RANGES.map(([k, t]) =>
+    `<button class="${k === rng[0] ? '' : 'ghost'}" onclick="setDetailRange('${k}')">${t}</button>`).join('');
 
   const trend = (x, base) => x === null || base === null ? '—' : (x >= base ? '<span class="pos">فوق</span>' : '<span class="neg">تحت</span>');
   const indRows = ind ? `
@@ -1814,14 +1856,11 @@ function renderDetail(c, v, label) {
       <div>السعر <b>${price === null ? '—' : num(price)}</b> ${label}</div>
     </div>
 
-    ${analysisBlock(sym, c)}
-
-    ${modelsBlock(sym, price)}
-
     <div class="card"><h3>الأداء</h3><div class="cards">${perfCells}</div></div>
 
-    <div class="grid2">
-      <div class="card"><h3>معلومات المركز</h3>
+    <div class="card"><h3>الرسم البياني</h3><div class="periods">${rangeBtns}</div>${chart}</div>
+
+    <div class="card"><h3>معلومات المركز</h3>
         ${h ? `<div class="line"><span>الكمية</span><span>${num(h.qty, 0)}</span></div>
           <div class="line"><span>إجمالي التكلفة</span><span>${num(v(h.cost))}</span></div>
           <div class="line"><span>متوسط التكلفة للسهم</span><span>${num(h.avgCost)}</span></div>
@@ -1837,20 +1876,22 @@ function renderDetail(c, v, label) {
         <div class="line"><span>آخر تحديث للتقييم</span><span>${esc(m.updated || '—')}</span></div>
         <div class="line"><span>عدد الملاحظات</span><span>${entry.items.length}</span></div>
       </div>
-      <div class="card"><h3>المؤشرات الفنية</h3><table>${indRows}</table></div>
+    <div class="card"><h3>البيانات المالية</h3>
+      ${renderFinSection(sym)}
+      <div style="margin-top:14px"><b>اتجاه السنوات</b><div class="grid3" style="margin-top:6px">${finCharts(sym)}</div></div>
+      <button class="ghost" onclick="exportFinCsv('${sym}')">تصدير البيانات المالية CSV</button>
+    </div>
+
+    <div class="card"><h3>التوقعات والمؤشرات</h3>
+      <table>${indRows}</table>
+      <div style="margin-top:12px">${renderForecastSection(sym)}</div>
     </div>
 
     ${valuation}
 
-    <div class="card"><h3>الرسم البياني (سنة)</h3>${chart}</div>
+    ${analysisBlock(sym, c)}
 
-    <div class="card"><h3>البيانات المالية</h3>
-      ${renderFinSection(sym)}
-      <div style="margin-top:14px"><b>اتجاه السنوات</b>${finCharts(sym)}</div>
-      <button class="ghost" onclick="exportFinCsv('${sym}')">تصدير البيانات المالية CSV</button>
-    </div>
-
-    <div class="card"><h3>التوقعات والمقارنة</h3>${renderForecastSection(sym)}</div>
+    ${modelsBlock(sym, price)}
 
     <div class="card"><h3>الأخبار</h3>
       <p class="empty">قسم الأخبار لم يُفعَّل بعد، ويحتاج تعديلاً في الـ Worker سنتفق عليه لاحقاً.</p>
