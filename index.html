@@ -1209,15 +1209,6 @@ function indicators(sym) {
   };
 }
 
-// سلسلة السنة الأخيرة لرسم الأصل
-function sliceYear(sym) {
-  const h = histStore[sym];
-  if (!h) return [];
-  const n = h.closes.length;
-  const out = [];
-  for (let i = Math.max(0, n - 252); i < n; i++) out.push({ date: h.dates[i], y: h.closes[i] });
-  return out;
-}
 
 /* ---- البيانات المالية: سنوي أو ربع سنوي، ثلاث قوائم ---- */
 let finView = { stmt: 'income', type: 'annual', key: null };
@@ -1541,25 +1532,8 @@ function renderSectors(c) {
   $('sectors').innerHTML = items.length ? pieSvg(items) : '<p class="empty">لا توزيع بعد</p>';
 }
 
-// ----- نماذج التحليل: القيمة النهائية، PEG، PEGY -----
-// كل المدخلات تُحفظ لكل شركة في state.models، والقيم الافتراضية تُحسب من القوائم أو من مثال الشرح
-const TV_DEFAULTS = { cf: 50, r: 10, g: 3, g2: 4, n: 5 };
+// ----- أدوات مشتركة للنماذج: المدخلات تُحفظ لكل شركة في state.models -----
 const modelsOf = sym => ((state.models || {})[sym]) || {};
-
-function setModel(sym, model, field, value) {
-  state.models = state.models || {};
-  const m = state.models[sym] = state.models[sym] || {};
-  m[model] = { ...(m[model] || {}), [field]: value };
-  save();
-  render();
-}
-
-function resetModel(sym, model) {
-  if (!((state.models || {})[sym] || {})[model]) return;
-  delete state.models[sym][model];
-  save();
-  render();
-}
 
 // معدل نمو مركّب لبند من القوائم السنوية بين أول سنة موجبة وآخر سنة موجبة
 function cagrOf(sym, stmt, item) {
@@ -1571,14 +1545,6 @@ function cagrOf(sym, stmt, item) {
   return y1 > y0 ? (Math.pow(b / a, 1 / (y1 - y0)) - 1) * 100 : null;
 }
 
-// آخر ربحية سهم معلنة في القوائم السنوية
-function latestEps(sym) {
-  for (const y of Object.keys(finStore(sym, 'annual')).sort().reverse()) {
-    const v = finGet(sym, 'annual', y, 'income', 'eps');
-    if (v !== null) return { y, v };
-  }
-  return null;
-}
 
 function latestRatio(sym, item) {
   for (const y of Object.keys(finStore(sym, 'annual')).sort().reverse()) {
@@ -2624,7 +2590,7 @@ function renderSummary(c, v, label) {
     ['إجمالي الربح', signed(v(unreal + realized + income)), `${pctText(pctOf(unreal + realized + income, boughtSAR))} من إجمالي المشتريات`, cls(unreal + realized + income)],
   ];
   $('cards').innerHTML = cards.map(([t, val, u, k]) =>
-    `<div class="card"><small>${t}</small><b class="${k || ''}">${val}</b><em>${u}</em></div>`).join('');
+    `<div class="card"><small>${t}</small><em>${u}</em><b class="${k || ''}">${val}</b></div>`).join('');
 
   const missing = c.missing.length
     ? `<p class="warn">أسعار غير متوفرة للأصول: ${c.missing.map(esc).join('، ')}</p>` : '';
