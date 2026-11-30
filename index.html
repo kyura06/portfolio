@@ -632,7 +632,7 @@ function load() {
       txs: d.txs, snapshots: d.snapshots || [],
       targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
       financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-      claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}
+      claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}, finLog: d.finLog || []
     };
   } catch (_) { /* بيانات تالفة: نبدأ من جديد دون انهيار */ }
   return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {}, meta: {}, forecasts: {}, claims: {}, insights: {}, settings: {} };
@@ -1263,6 +1263,53 @@ function finFmt(item, x) {
 function setFinView(patch) {
   Object.assign(finView, patch);
   if (!('key' in patch)) finView.key = null; // تغيير القائمة أو النوع يعيد الاختيار
+  finView.edit = null; // أي تنقل يُلغي التعديل الجاري
+  render();
+}
+
+// تعديل بند واحد في فترة محفوظة: لا يمس بقية البنود ولا بقية الفترات
+function applyFinValue(sym, type, key, stmt, k, val) {
+  state.financials = state.financials || {};
+  const s = state.financials[sym] = state.financials[sym] || {};
+  const store = s[type] = s[type] || {};
+  const per = store[key] = store[key] || {};
+  per[stmt] = per[stmt] || {};
+  if (val === null) delete per[stmt][k]; else per[stmt][k] = val;
+  if (!Object.keys(per[stmt]).length) delete per[stmt];
+  if (!Object.keys(per).length) delete store[key];
+  if (!Object.keys(store).length) delete s[type];
+  if (!Object.keys(s).length) delete state.financials[sym];
+}
+
+function saveFinItem(form, sym, key, stmt, k) {
+  const type = finView.type;
+  const per = ((state.financials[sym] || {})[type] || {})[key] || {};
+  const old = per[stmt] && per[stmt][k] !== undefined ? per[stmt][k] : null;
+  const raw = form.v.value.trim();
+  const val = raw === '' ? null : Number(raw);
+  if (val !== null && !Number.isFinite(val)) { alert('أدخل رقماً صحيحاً'); return; }
+  if (val === old) { finView.edit = null; render(); return; }
+  const itemName = FIN_STMTS[stmt].items.find(i => i[0] === k)[1];
+  if (val === null && !confirm(`حذف ${itemName} للفترة ${key} لـ ${sym}؟`)) return;
+  state.finLog = [...(state.finLog || []), { sym, type, key, stmt, k, old, val, at: new Date().toISOString() }].slice(-30);
+  applyFinValue(sym, type, key, stmt, k, val);
+  state.meta = state.meta || {};
+  state.meta[sym] = { ...metaOf(sym), finUpdated: today() };
+  finView.edit = null;
+  save();
+  render();
+}
+
+// يتراجع عن آخر تعديل بند، ويمكن تكرار التراجع للخلف حتى 30 تعديلاً
+function undoFinEdit() {
+  const log = state.finLog || [];
+  if (!log.length) return;
+  const e = log[log.length - 1];
+  const itemName = (FIN_STMTS[e.stmt].items.find(i => i[0] === e.k) || [null, e.k])[1];
+  if (!confirm(`التراجع عن تعديل ${itemName} للفترة ${e.key} لـ ${e.sym}؟ القيمة ستعود إلى: ${e.old === null ? 'فارغة' : e.old}`)) return;
+  applyFinValue(e.sym, e.type, e.key, e.stmt, e.k, e.old);
+  state.finLog = log.slice(0, -1);
+  save();
   render();
 }
 
@@ -1322,9 +1369,20 @@ function renderFinSection(sym) {
     ? items.map(([k, name]) => {
         const x = finGet(sym, type, key, stmt, k);
         const y = finYoY(sym, type, key, stmt, k);
+        if (finView.edit === stmt + '|' + k) {
+          return `<div class="line fin-row">
+            <span>${name}</span>
+            <form class="fin-edit" style="display:flex;gap:6px;align-items:center" onsubmit="event.preventDefault(); saveFinItem(this, '${sym}', '${key}', '${stmt}', '${k}')">
+              <input name="v" type="number" step="any" value="${x === null ? '' : x}">
+              <button type="submit">حفظ</button>
+              <button type="button" class="ghost" onclick="finView.edit=null; render()">إلغاء</button>
+            </form>
+          </div>`;
+        }
         return `<div class="line fin-row">
           <span>${name}</span>
-          <span class="fin-val"><b>${finFmt(k, x)}</b><span class="badge ${cls(y)}">${y === null ? '—' : signed(y, 2) + '%'}</span></span>
+          <span class="fin-val"><b>${finFmt(k, x)}</b><span class="badge ${cls(y)}">${y === null ? '—' : signed(y, 2) + '%'}</span>
+            <button type="button" class="ghost" title="تعديل هذا البند فقط" onclick="finView.edit='${stmt}|${k}'; render()">✎</button></span>
         </div>`;
       }).join('')
     : '<p class="empty">لا توجد بيانات لهذه الفترة بعد. أدخلها من النموذج أدناه.</p>';
@@ -1345,7 +1403,10 @@ function renderFinSection(sym) {
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">${typeBtns}</div>
     ${keys.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${chips}</div>` : ''}
     <div class="card" style="background:var(--bg2, transparent)">${rows}</div>
-    <small class="empty">القيم بالمليون ريال كما في التقرير، والنسبة تقارن بالفترة نفسها من السنة السابقة.</small>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px">
+      <small class="empty">القيم بالمليون ريال كما في التقرير، والنسبة تقارن بالفترة نفسها من السنة السابقة. زر ✎ يعدّل بنداً واحداً فقط.</small>
+      ${(state.finLog || []).length ? `<button class="ghost" onclick="undoFinEdit()">تراجع عن آخر تعديل (${state.finLog.length})</button>` : ''}
+    </div>
     <details style="margin-top:10px"><summary>إدخال أو تعديل بيانات الفترة</summary>${entry}</details>`;
 }
 
@@ -1928,7 +1989,7 @@ function bind() {
         txs: d.txs, snapshots: Array.isArray(d.snapshots) ? d.snapshots : [],
         targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
         financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-        claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}
+        claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}, finLog: d.finLog || []
       };
       save(); render();
     } catch (_) { alert('ملف غير صالح'); }
