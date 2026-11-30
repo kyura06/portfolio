@@ -144,6 +144,8 @@ main section>.card{margin-bottom:8px}
 .ins h4{margin:0 0 4px;font-size:12px;color:var(--mute);font-weight:600}
 .ins-col{min-width:0}
 @media(max-width:760px){.ins{grid-template-columns:1fr}}
+.clickrow{cursor:pointer}
+.head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
 </style>
 </head>
 <body>
@@ -1001,58 +1003,77 @@ function exportReport() {
   a.click();
 }
 
+// قائمة مختصرة للشركات في تبويب التحليل، والنقر على الصف يفتح صفحة الشركة كاملة
 function renderAnalysis(c, v, label) {
-  const syms = new Set([...c.holdings.map(h => h.symbol), ...state.watchlist, ...Object.keys(state.notes)]);
+  const syms = new Set([...c.holdings.map(h => h.symbol), ...state.watchlist, ...Object.keys(state.notes), ...Object.keys(state.insights || {})]);
   if (!syms.size) {
     $('analysis').innerHTML = '<p class="empty">لا توجد أصول أو متابعة بعد.</p>';
     return;
   }
   const byHold = Object.fromEntries(c.holdings.map(h => [h.symbol, h]));
-  const STATUS = ['متابعة', 'محتفظ', 'للبيع', 'مستبعد'];
-  const blocks = [...syms].sort().map(sym => {
+  const rows = [...syms].sort().map(sym => {
     const h = byHold[sym];
     const price = h ? h.price : (prices[sym] ?? null);
-    const t = state.targets[sym] || {};
-    const st = ENGINE.targetStatus(price, t);
-    const badge = { 'sell-hit': '<span class="pos">وصل الهدف</span>', 'stop-hit': '<span class="neg">وصل وقف الخسارة</span>', 'buy-zone': '<span class="warn">منطقة الشراء</span>' }[st.state] || '';
+    const st = ENGINE.targetStatus(price, state.targets[sym] || {});
+    const badge = { 'sell-hit': '<span class="pos">وصل الهدف</span>', 'stop-hit': '<span class="neg">وقف الخسارة</span>', 'buy-zone': '<span class="warn">منطقة الشراء</span>' }[st.state] || '—';
     const entry = state.notes[sym] || { status: 'متابعة', items: [] };
-    const notes = entry.items.slice().sort((a, b) => b.date.localeCompare(a.date)).map(n => `
-      <div class="note">
-        <div><small>${esc(n.date)}</small> ${n.tags.map(tg => `<span class="tag">${esc(tg)}</span>`).join('')}</div>
-        <div>${esc(n.text)}</div>
-        <div class="tools">
-          <button class="ghost" onclick="editNote('${sym}', ${n.id})">تعديل</button>
-          <button class="red" onclick="deleteNote('${sym}', ${n.id})">حذف</button>
-        </div>
-      </div>`).join('') || '<small class="empty">لا توجد ملاحظات</small>';
-    return `<div class="card">
-      <div class="head">
-        <div><b style="cursor:pointer;text-decoration:underline" onclick="openAsset('${sym}')">${esc(sym)}</b> ${h ? esc(h.name) : ''} ${badge}</div>
-        <div>${price === null ? '<span class="warn">السعر غير متوفر</span>' : 'السعر <b>' + num(price) + '</b>'}</div>
-        <select onchange="setStatus('${sym}', this.value)">
-          ${STATUS.map(s => `<option ${s === entry.status ? 'selected' : ''}>${s}</option>`).join('')}
-        </select>
-        ${h ? '' : `<button class="red" onclick="removeWatch('${sym}')">إزالة من المتابعة</button>`}
-      </div>
-      <div class="targets">
-        ${['buy', 'sell', 'stop'].map(f => `<label>${{ buy: 'شراء مستهدف', sell: 'بيع مستهدف', stop: 'وقف خسارة' }[f]}
-          <input type="number" step="any" min="0" value="${t[f] ?? ''}" onchange="setTarget('${sym}', '${f}', this.value)">
-          <small>${price !== null && t[f] ? 'المسافة ' + signed(ENGINE.distanceToTarget(price, t[f]), 1) + '%' : ''}</small>
-        </label>`).join('')}
-      </div>
-      <div class="notes">${notes}</div>
-      <form class="addnote" onsubmit="event.preventDefault(); addNote('${sym}', this.text.value, this.tags.value); this.reset();">
-        <input name="text" placeholder="ملاحظة جديدة" required>
-        <input name="tags" placeholder="وسوم مفصولة بفاصلة مثل: نمو، توزيعات">
-        <button type="submit">إضافة</button>
-      </form>
-      <div class="ins">
-        ${insightBlock(sym, 'projects', 'المشاريع', 'مشروع جديد: توسعة، عقد، إطلاق منتج...')}
-        ${insightBlock(sym, 'factors', 'المؤثرات', 'مؤثر جديد: تغير سعر الفائدة، قرار تنظيمي...')}
-      </div>
-    </div>`;
+    const ins = (state.insights || {})[sym] || { projects: [], factors: [] };
+    return `<tr onclick="openAsset('${esc(sym)}')" style="cursor:pointer">
+      <td><b>${esc(h ? h.name : sym)}</b> <small class="empty">${esc(sym)}</small></td>
+      <td>${price === null ? '—' : num(price)}</td>
+      <td>${esc(entry.status)}</td>
+      <td>${badge}</td>
+      <td>${entry.items.length}</td>
+      <td>${ins.projects.length}</td>
+      <td>${ins.factors.length}</td>
+    </tr>`;
   });
-  $('analysis').innerHTML = blocks.join('');
+  $('analysis').innerHTML = `<div class="wrap"><table><tr><th>الشركة</th><th>السعر</th><th>الحالة</th><th>الهدف</th><th>ملاحظات</th><th>مشاريع</th><th>مؤثرات</th></tr>${rows.join('')}</table></div>`;
+}
+
+// كتلة التحليل الكاملة لشركة واحدة: الحالة، الأهداف، الملاحظات، المشاريع والمؤثرات. تظهر داخل صفحة الشركة
+function analysisBlock(sym, c) {
+  const h = c.holdings.find(x => x.symbol === sym);
+  const price = h ? h.price : (prices[sym] ?? null);
+  const t = state.targets[sym] || {};
+  const st = ENGINE.targetStatus(price, t);
+  const badge = { 'sell-hit': '<span class="pos">وصل الهدف</span>', 'stop-hit': '<span class="neg">وصل وقف الخسارة</span>', 'buy-zone': '<span class="warn">منطقة الشراء</span>' }[st.state] || '';
+  const STATUS = ['متابعة', 'محتفظ', 'للبيع', 'مستبعد'];
+  const entry = state.notes[sym] || { status: 'متابعة', items: [] };
+  const notes = entry.items.slice().sort((a, b) => b.date.localeCompare(a.date)).map(n => `
+    <div class="note">
+      <div><small>${esc(n.date)}</small> ${n.tags.map(tg => `<span class="tag">${esc(tg)}</span>`).join('')}</div>
+      <div>${esc(n.text)}</div>
+      <div class="tools">
+        <button class="ghost" onclick="editNote('${sym}', ${n.id})">تعديل</button>
+        <button class="red" onclick="deleteNote('${sym}', ${n.id})">حذف</button>
+      </div>
+    </div>`).join('') || '<small class="empty">لا توجد ملاحظات</small>';
+  return `<div class="card">
+    <div class="head">
+      <h3 style="margin:0">التحليل والملاحظات</h3> ${badge}
+      <select onchange="setStatus('${sym}', this.value)">
+        ${STATUS.map(s => `<option ${s === entry.status ? 'selected' : ''}>${s}</option>`).join('')}
+      </select>
+      ${h ? '' : `<button class="red" onclick="removeWatch('${sym}')">إزالة من المتابعة</button>`}
+    </div>
+    <div class="targets">
+      ${['buy', 'sell', 'stop'].map(f => `<label>${{ buy: 'شراء مستهدف', sell: 'بيع مستهدف', stop: 'وقف خسارة' }[f]}
+        <input type="number" step="any" min="0" value="${t[f] ?? ''}" onchange="setTarget('${sym}', '${f}', this.value)">
+        <small>${price !== null && t[f] ? 'المسافة ' + signed(ENGINE.distanceToTarget(price, t[f]), 1) + '%' : ''}</small>
+      </label>`).join('')}
+    </div>
+    <div class="notes">${notes}</div>
+    <form class="addnote" onsubmit="event.preventDefault(); addNote('${sym}', this.text.value, this.tags.value); this.reset();">
+      <input name="text" placeholder="ملاحظة جديدة" required>
+      <input name="tags" placeholder="وسوم مفصولة بفاصلة مثل: نمو، توزيعات">
+      <button type="submit">إضافة</button>
+    </form>
+    <div class="ins">
+      ${insightBlock(sym, 'projects', 'المشاريع', 'مشروع جديد: توسعة، عقد، إطلاق منتج...')}
+      ${insightBlock(sym, 'factors', 'المؤثرات', 'مؤثر جديد: تغير سعر الفائدة، قرار تنظيمي...')}
+    </div>
+  </div>`;
 }
 
 // المشاريع والمؤثرات على الشركة: قائمة نصية بإضافة وحذف
@@ -1616,6 +1637,8 @@ function renderDetail(c, v, label) {
       <div>السعر <b>${price === null ? '—' : num(price)}</b> ${label}</div>
     </div>
 
+    ${analysisBlock(sym, c)}
+
     <div class="card"><h3>الأداء</h3><div class="cards">${perfCells}</div></div>
 
     <div class="grid2">
@@ -2119,10 +2142,18 @@ function renderSummary(c, v, label) {
   const worst = [...top].sort((a, b) => a.pnlPct - b.pnlPct).slice(0, 3);
   $('best').innerHTML = best.length ? best.map(h => row(h, v)).join('') : '<p class="empty">لا توجد أصول بعد</p>';
   $('worst').innerHTML = worst.length ? worst.map(h => row(h, v)).join('') : '';
-  const byTotal = top.filter(h => h.totalPct !== null).sort((a, b) => b.totalPct - a.totalPct).slice(0, 3);
+  // كل الأصول المملوكة، مرتبة بالأداء الكلي. الأسهم بلا سعر تظهر في الآخر مع تنبيه
+  const byTotal = c.holdings.slice().sort((a, b) => {
+    if (a.totalPct === null && b.totalPct === null) return 0;
+    if (a.totalPct === null) return 1;
+    if (b.totalPct === null) return -1;
+    return b.totalPct - a.totalPct;
+  });
   $('topTotal').innerHTML = byTotal.length
-    ? byTotal.map(h => `<div class="line"><span><b>${esc(h.name)}</b></span><span><b class="${cls(h.totalPct)}">${signed(h.totalPct, 2)}%</b> <small class="empty">توزيعات ${num(v(h.income))}</small></span></div>`).join('')
-    : '<p class="empty">لا توجد أصول بعد</p>';
+    ? byTotal.map(h => `<div class="line"><span><b>${esc(h.name)}</b></span>${h.totalPct === null
+        ? '<span class="warn">السعر غير متوفر</span>'
+        : `<span><b class="${cls(h.totalPct)}">${signed(h.totalPct, 2)}%</b> <small class="empty">توزيعات ${num(v(h.income))}</small></span>`}</div>`).join('')
+    : '<p class="empty">لا توجد أصول مملوكة حالياً</p>';
 
   const types = {};
   c.holdings.forEach(h => { if (h.value !== null) types[h.type] = (types[h.type] || 0) + h.value; });
