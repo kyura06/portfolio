@@ -237,6 +237,10 @@ main section>.card{margin-bottom:8px}
         <button type="button" id="tx-cancel" class="ghost" hidden>إلغاء التعديل</button>
       </form>
     </div>
+    <div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <input id="txSearch" type="search" placeholder="ابحث في الصفقات: رمز، اسم، نوع، تاريخ، ملاحظة..." oninput="filterTxs(this.value)" style="flex:1;min-width:200px">
+      <small id="txCount" class="empty"></small>
+    </div>
     <div class="card wrap"><table id="txs"></table></div>
   </section>
 
@@ -1021,7 +1025,7 @@ function renderAnalysis(c, v, label) {
     const entry = state.notes[sym] || { status: 'متابعة', items: [] };
     const ins = (state.insights || {})[sym] || { projects: [], factors: [] };
     return `<tr onclick="openAsset('${esc(sym)}')" style="cursor:pointer">
-      <td><b>${esc(h ? h.name : sym)}</b> <small class="empty">${esc(sym)}</small></td>
+      <td><b>${tagDot(sym)}${esc(h ? h.name : sym)}</b> <small class="empty">${esc(sym)}</small></td>
       <td>${price === null ? '—' : num(price)}</td>
       <td>${esc(entry.status)}</td>
       <td>${badge}</td>
@@ -1415,6 +1419,33 @@ function daysBetween(a, b) { return (Date.parse(b) - Date.parse(a)) / 86400000; 
 function sectorOf(sym) { return (state.meta && state.meta[sym] && state.meta[sym].sector) || 'غير محدد'; }
 function metaOf(sym) { return (state.meta && state.meta[sym]) || {}; }
 
+// توزيعات السهم خلال آخر 365 يوماً، بعملة الأصل نفسها (التكلفة بالعملة نفسها فتصح النسبة)
+function divLast12(sym) {
+  const cut = daysAgo(365);
+  return state.txs
+    .filter(t => t.side === 'dividend' && t.symbol === sym && t.date >= cut)
+    .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+}
+
+// علامة الشركة: لون بجانب الاسم، يُحفظ في بيانات الشركة
+const TAG_COLORS = { red: '#FF4D6D', green: '#2ECC71', blue: '#2F7BFF', amber: '#F5B700', purple: '#A66CFF', gray: '#8E93A8' };
+function tagDot(sym) {
+  const k = metaOf(sym).tag;
+  return k && TAG_COLORS[k] ? `<span title="علامة الشركة" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${TAG_COLORS[k]};margin-inline-end:6px;vertical-align:middle"></span>` : '';
+}
+function tagPicker(sym) {
+  const cur = metaOf(sym).tag || '';
+  const btns = Object.entries(TAG_COLORS).map(([k, c]) =>
+    `<button type="button" title="${k}" onclick="setTag('${esc(sym)}','${k}')" style="width:18px;height:18px;border-radius:50%;border:${cur === k ? '2px solid #fff' : '1px solid #2A2F3F'};background:${c};padding:0;cursor:pointer"></button>`).join('');
+  return `<span style="display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap"><small class="empty">علامة:</small>${btns}<button type="button" class="ghost" onclick="setTag('${esc(sym)}','')">بدون</button></span>`;
+}
+function setTag(sym, k) {
+  state.meta = state.meta || {};
+  state.meta[sym] = { ...metaOf(sym), tag: k || undefined };
+  save();
+  render();
+}
+
 function setMaxWeight(value) {
   state.settings = state.settings || {};
   state.settings.maxWeight = +value || 0;
@@ -1796,7 +1827,8 @@ function renderDetail(c, v, label) {
   $('detail').innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
       <button class="ghost" onclick="closeAsset()">رجوع للأصول</button>
-      <div><b>${esc(h ? h.name : sym)}</b> <small>${esc(sym)} · ${esc(TYPE_LABEL[h ? h.type : 'stock'] || '')} · ${esc(sectorOf(sym))}</small></div>
+      <div><b>${tagDot(sym)}${esc(h ? h.name : sym)}</b> <small>${esc(sym)} · ${esc(TYPE_LABEL[h ? h.type : 'stock'] || '')} · ${esc(sectorOf(sym))}</small>
+        <div style="margin-top:6px">${tagPicker(sym)}</div></div>
       <div>السعر <b>${price === null ? '—' : num(price)}</b> ${label}</div>
     </div>
 
@@ -2119,7 +2151,7 @@ function renderEntry() {
   const y0 = Number(today().slice(0, 4));
 
   const symOpts = syms.map(s => `<option value="${esc(s)}" ${s === sym ? 'selected' : ''}>${esc(s)} ${esc(metaOf(s).name || '')}</option>`).join('');
-  const yearOpts = Array.from({ length: 8 }, (_, i) => y0 - i).map(y => `<option value="${y}" ${String(y) === entState.year ? 'selected' : ''}>${y}</option>`).join('');
+  const yearOpts = Array.from({ length: 13 }, (_, i) => y0 + 5 - i).map(y => `<option value="${y}" ${String(y) === entState.year ? 'selected' : ''}>${y}${y > y0 ? ' (مستقبلية)' : ''}</option>`).join('');
   const subOpts = (PERIOD_SUBS[entState.type] || []).map(s => `<option value="${s}" ${s === entState.q ? 'selected' : ''}>${PERIOD_SUB_PREFIX[entState.type]}${s}</option>`).join('');
 
   const groups = ENT_GROUPS.map(([g, name]) => `
@@ -2140,10 +2172,12 @@ function renderEntry() {
   };
   const curQ = Math.floor((Number(today().slice(5, 7)) - 1) / 3) + 1;
   const curH = Math.ceil(Number(today().slice(5, 7)) / 6);
-  for (let y = y0; y >= 2022; y--) {
-    rows.push({ type: 'annual', key: String(y), label: String(y) });
-    for (let h = 2; h >= 1; h--) if (y < y0 || h <= curH) rows.push({ type: 'semi', key: `${y}-H${h}`, label: `H${h} ${y}` });
-    for (let q = 4; q >= 1; q--) if (y < y0 || q <= curQ) rows.push({ type: 'quarterly', key: `${y}-Q${q}`, label: `Q${q} ${y}` });
+  // المدى المستقبلي: خمس سنوات بعد السنة الحالية بكل فتراتها (للتقديرات أو الأهداف)
+  for (let y = y0 + 5; y >= 2022; y--) {
+    const fut = y > y0 ? ' · مستقبلية' : '';
+    rows.push({ type: 'annual', key: String(y), label: String(y) + fut });
+    for (let h = 2; h >= 1; h--) if (y !== y0 || h <= curH) rows.push({ type: 'semi', key: `${y}-H${h}`, label: `H${h} ${y}${fut}` });
+    for (let q = 4; q >= 1; q--) if (y !== y0 || q <= curQ) rows.push({ type: 'quarterly', key: `${y}-Q${q}`, label: `Q${q} ${y}${fut}` });
   }
   const progress = rows.map(r => {
     const n = count({ type: r.type, key: r.key });
@@ -2577,13 +2611,16 @@ function renderSummary(c, v, label) {
   const unrealPct = pctOf(unreal, c.costSAR);
   const realPct = pctOf(realized, basisSoldSAR);
   const incomePct = pctOf(income, boughtSAR);
+  // عائد التوزيع 12 شهراً = توزيعات آخر سنة للمراكز الحالية ÷ تكلفتها الحالية
+  const div12SAR = c.holdings.reduce((s, h) => s + divLast12(h.symbol) * (h.currency === 'USD' ? PEG : 1), 0);
+  const yield12 = pctOf(div12SAR, c.costSAR);
   const cards = [
     ['القيمة الحالية', num(v(c.valueSAR)), label],
     dayCard(v, label),
     ['التكلفة', num(v(c.costSAR)), label],
     ['ربح غير محقق', signed(v(unreal)), `${pctText(unrealPct)} من التكلفة الحالية`, cls(unreal)],
     ['ربح محقق', signed(v(realized)), `${pctText(realPct)} من تكلفة ما بِيع`, cls(realized)],
-    ['توزيعات مستلمة', num(v(income)), `${pctText(incomePct)} من إجمالي المشتريات`],
+    ['توزيعات مستلمة', num(v(income)), `عائد 12 شهراً ${pctText(yield12)} من التكلفة · تراكمي ${pctText(incomePct)} من المشتريات`],
     ['إجمالي الربح', signed(v(unreal + realized + income)), `${pctText(pctOf(unreal + realized + income, boughtSAR))} من إجمالي المشتريات`, cls(unreal + realized + income)],
   ];
   $('cards').innerHTML = cards.map(([t, val, u, k]) =>
@@ -2804,13 +2841,13 @@ const TYPE_LABEL = { stock: 'سهم سعودي', us_stock: 'سهم أمريكي'
 function renderAssets(c, v, label) {
   if (!c.holdings.length) { $('assets').innerHTML = '<tr><td class="empty">لا توجد أصول. أضف عملية شراء من تبويب الصفقات.</td></tr>'; return; }
   const pctCell = p => p === null ? '—' : `<span class="${cls(p)}">${signed(p, 2)}%</span>`;
-  $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>نسبة الربح</th><th>نسبة التوزيعات</th><th>الإجمالي</th><th>إجمالي التكلفة (${label})</th><th>متوسط التكلفة للسهم</th><th>السعر الحالي</th><th>القيمة الحالية (${label})</th><th>الوزن في المحفظة</th></tr>` +
+  $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>نسبة الربح</th><th>عائد التوزيع 12 شهراً (على التكلفة)</th><th>الإجمالي</th><th>إجمالي التكلفة (${label})</th><th>متوسط التكلفة للسهم</th><th>السعر الحالي</th><th>القيمة الحالية (${label})</th><th>الوزن في المحفظة</th></tr>` +
     c.holdings.map(h => `<tr onclick="openAsset('${h.symbol}')" style="cursor:pointer">
-      <td><b>${esc(h.name)}</b><br><small>${esc(h.symbol)}</small></td>
+      <td><b>${tagDot(h.symbol)}${esc(h.name)}</b><br><small>${esc(h.symbol)}</small></td>
       <td>${esc(TYPE_LABEL[h.type] || h.type)}</td>
       <td>${num(h.qty, 0)}</td>
       <td>${pctCell(h.pnlPct)}</td>
-      <td>${pctCell(h.incomePct)}</td>
+      <td>${h.cost > 0 ? `<b>${num(divLast12(h.symbol) / h.cost * 100, 2)}%</b>` : '—'} <small class="empty">تراكمي ${h.incomePct === null ? '—' : num(h.incomePct, 1) + '%'}</small></td>
       <td>${pctCell(h.totalPct)}</td>
       <td>${num(v(h.cost))}</td>
       <td>${num(h.avgCost)}</td>
@@ -2820,10 +2857,29 @@ function renderAssets(c, v, label) {
     </tr>`).join('');
 }
 
+// بحث في الصفقات: كل كلمة في البحث يجب أن تطابق حقلاً من الصفقة (الرمز، الاسم، النوع، التاريخ، العملة، الملاحظة، الأرقام)
+const TX_SIDE = { buy: 'شراء', sell: 'بيع', dividend: 'توزيع', deposit: 'إيداع', withdraw: 'سحب', split: 'تجزئة', bonus: 'منحة' };
+let txQuery = '';
+let lastTxArgs = [() => '', ''];
+function txMatches(t, q) {
+  const hay = [t.symbol, metaOf(t.symbol).name, TX_SIDE[t.side], t.side, t.date, t.currency, t.memo,
+    t.qty, t.price, t.amount, t.fee, t.ratio].filter(x => x !== undefined && x !== null && x !== '')
+    .map(x => String(x).toLowerCase()).join(' | ');
+  return q.trim().toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w));
+}
+function filterTxs(q) {
+  txQuery = q;
+  renderTxs(...lastTxArgs);
+}
 function renderTxs(v, label) {
-  const txs = [...state.txs].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
-  if (!txs.length) { $('txs').innerHTML = '<tr><td class="empty">لا توجد عمليات بعد</td></tr>'; return; }
-  const SIDE = { buy: 'شراء', sell: 'بيع', dividend: 'توزيع', deposit: 'إيداع', withdraw: 'سحب', split: 'تجزئة', bonus: 'منحة' };
+  lastTxArgs = [v, label];
+  const SIDE = TX_SIDE;
+  const all = [...state.txs].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  const txs = txQuery.trim() ? all.filter(t => txMatches(t, txQuery)) : all;
+  const cnt = document.getElementById('txCount');
+  if (cnt) cnt.textContent = txQuery.trim() ? `نتائج: ${txs.length} من ${all.length}` : `${all.length} عملية`;
+  if (!all.length) { $('txs').innerHTML = '<tr><td class="empty">لا توجد عمليات بعد</td></tr>'; return; }
+  if (!txs.length) { $('txs').innerHTML = '<tr><td class="empty">لا توجد صفقات مطابقة للبحث</td></tr>'; return; }
   $('txs').innerHTML = `<tr><th>التاريخ</th><th>النوع</th><th>الرمز</th><th>الكمية</th><th>السعر / المبلغ</th><th>العمولة</th><th>العملة</th><th></th></tr>` +
     txs.map(t => `<tr>
       <td>${esc(t.date)}</td>
