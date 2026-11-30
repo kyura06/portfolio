@@ -1557,62 +1557,6 @@ function latestRatio(sym, item) {
   return null;
 }
 
-function modelsBlock(sym, price) {
-  const saved = modelsOf(sym);
-  const tv = { ...TV_DEFAULTS, ...(saved.tv || {}) };
-  const r = tv.r / 100;
-  const tvAt = gr => (tv.r > tv.g && gr !== null && r > gr / 100 ? tv.cf / (r - gr / 100) : null);
-  const base = tvAt(tv.g);
-  const alt = tvAt(tv.g2);
-  const pv = base === null || tv.n === null ? null : base / Math.pow(1 + r, tv.n);
-  const altPct = base !== null && alt !== null ? ((alt - base) / base) * 100 : null;
-
-  const eps = latestEps(sym);
-  const pe = price !== null && price !== undefined && eps && eps.v > 0 ? price / eps.v : null;
-  const epsGrowthAuto = cagrOf(sym, 'income', 'eps');
-  const pegGrowth = saved.peg && saved.peg.growth !== undefined ? saved.peg.growth : epsGrowthAuto;
-  const pegyGrowth = saved.pegy && saved.pegy.growth !== undefined ? saved.pegy.growth : epsGrowthAuto;
-  const yieldAuto = latestRatio(sym, 'divy');
-  const pegyYield = saved.pegy && saved.pegy.yield !== undefined ? saved.pegy.yield : yieldAuto;
-  const peg = pe !== null && pegGrowth !== null && pegGrowth > 0 ? pe / pegGrowth : null;
-  const pegyDen = pegyGrowth === null || pegyYield === null ? null : pegyGrowth + pegyYield;
-  const pegy = pe !== null && pegyDen !== null && pegyDen > 0 ? pe / pegyDen : null;
-
-  const inp = (model, field, val, label, step = 'any') =>
-    `<label>${label} <input type="number" step="${step}" value="${val ?? ''}" onchange="setModel('${sym}','${model}','${field}',this.value===''?null:Number(this.value))"></label>`;
-
-  const tvCard = `<div class="card"><h3>القيمة النهائية (Terminal Value)</h3>
-    <small class="empty">القيمة النهائية = التدفق النقدي الحر للسنة التالية ÷ (معدل الخصم − النمو المستدام). المبالغ بالمليون ريال.</small>
-    <div class="targets" style="margin-top:8px">
-      ${inp('tv', 'cf', tv.cf, 'التدفق الحر للسنة السادسة (م ريال)')}
-      ${inp('tv', 'r', tv.r, 'تكلفة رأس المال %')}
-      ${inp('tv', 'g', tv.g, 'النمو المستدام %')}
-      ${inp('tv', 'g2', tv.g2, 'نمو بديل للمقارنة %')}
-      ${inp('tv', 'n', tv.n, 'عدد السنوات للخصم', '1')}
-    </div>
-    <div class="line"><span>القيمة النهائية بنهاية السنة ${tv.n ?? '—'}</span><b>${num(base, 1)} م ريال</b></div>
-    <div class="line"><span>القيمة الحالية لها</span><span>${num(pv, 1)} م ريال</span></div>
-    <div class="line"><span>عند النمو البديل ${tv.g2}%</span><span>${num(alt, 1)} م ريال <span class="${cls(altPct)}">(${altPct === null ? '—' : signed(altPct, 1) + '%'})</span></span></div>
-    ${base === null ? '<small class="neg">يجب أن يكون معدل الخصم أكبر من النمو المستدام</small>' : ''}
-    <div class="tools"><button class="ghost" onclick="resetModel('${sym}','tv')">رجوع للمثال</button></div>
-  </div>`;
-
-  const pegCard = `<div class="card"><h3>PEG و PEGY</h3>
-    <div class="line"><span>مكرر الربحية P/E (السعر ÷ آخر ربحية ${eps ? eps.y : ''})</span><span>${num(pe, 2)}</span></div>
-    <div class="targets" style="margin-top:8px">
-      ${inp('peg', 'growth', pegGrowth === null ? null : +pegGrowth.toFixed(2), 'نمو الربحية للـ PEG %')}
-      ${inp('pegy', 'growth', pegyGrowth === null ? null : +pegyGrowth.toFixed(2), 'نمو الربحية للـ PEGY %')}
-      ${inp('pegy', 'yield', pegyYield === null ? null : +pegyYield.toFixed(2), 'عائد التوزيعات للـ PEGY %')}
-    </div>
-    <div class="line"><span>PEG = P/E ÷ نمو الربحية</span><b>${num(peg, 2)}</b></div>
-    <div class="line"><span>PEGY = P/E ÷ (نمو الربحية + عائد التوزيعات)</span><b>${num(pegy, 2)}</b></div>
-    <small class="empty">نمو الربحية يُحسب تلقائياً كمعدل مركّب بين أول وآخر سنة موجبة في القوائم، ويمكنك تغييره. مؤشرات حسابية فقط، وليست توصية. الأرقام الشائعة: PEG أقل من 1 يُعد عادةً أرخص نسبياً مقارنة بالنمو.</small>
-    <div class="tools"><button class="ghost" onclick="resetModel('${sym}','peg'); resetModel('${sym}','pegy')">رجوع للتلقائي</button></div>
-  </div>`;
-
-  return `<div class="grid2">${tvCard}${pegCard}</div>`;
-}
-
 // ----- المالية: مؤشرات ورسوم وتصدير -----
 function finCharts(sym) {
   const years = Object.keys(finStore(sym, 'annual')).sort();
@@ -1860,6 +1804,7 @@ function renderDetail(c, v, label) {
 
     <div class="card"><h3>الرسم البياني</h3><div class="periods">${rangeBtns}</div>${chart}</div>
 
+    <div class="grid2">
     <div class="card"><h3>معلومات المركز</h3>
         ${h ? `<div class="line"><span>الكمية</span><span>${num(h.qty, 0)}</span></div>
           <div class="line"><span>إجمالي التكلفة</span><span>${num(v(h.cost))}</span></div>
@@ -1876,22 +1821,20 @@ function renderDetail(c, v, label) {
         <div class="line"><span>آخر تحديث للتقييم</span><span>${esc(m.updated || '—')}</span></div>
         <div class="line"><span>عدد الملاحظات</span><span>${entry.items.length}</span></div>
       </div>
+      <div class="card"><h3>المؤشرات الفنية</h3><table>${indRows}</table></div>
+    </div>
+
     <div class="card"><h3>البيانات المالية</h3>
       ${renderFinSection(sym)}
       <div style="margin-top:14px"><b>اتجاه السنوات</b><div class="grid3" style="margin-top:6px">${finCharts(sym)}</div></div>
       <button class="ghost" onclick="exportFinCsv('${sym}')">تصدير البيانات المالية CSV</button>
     </div>
 
-    <div class="card"><h3>التوقعات والمؤشرات</h3>
-      <table>${indRows}</table>
-      <div style="margin-top:12px">${renderForecastSection(sym)}</div>
-    </div>
+    <div class="card"><h3>التوقعات</h3>${renderForecastSection(sym)}</div>
 
     ${valuation}
 
     ${analysisBlock(sym, c)}
-
-    ${modelsBlock(sym, price)}
 
     <div class="card"><h3>الأخبار</h3>
       <p class="empty">قسم الأخبار لم يُفعَّل بعد، ويحتاج تعديلاً في الـ Worker سنتفق عليه لاحقاً.</p>
@@ -2479,7 +2422,7 @@ function renderModels() {
     <div class="line"><span>رقم جراهام √(22.5 × الربحية × القيمة الدفترية)</span><b>${N(graham, 2)}</b> <span class="${cls(graham && mk.price ? (graham - mk.price) : null)}">${graham && mk.price ? pctTxt((graham - mk.price) / mk.price * 100) : ''}</span></div>
     <div class="line"><span>PEG = P/E ÷ نمو الربحية</span><b>${N(peg, 2)}</b></div>
     <div class="line"><span>PEGY = P/E ÷ (نمو الربحية + عائد التوزيعات)</span><b>${N(pegy, 2)}</b></div>
-    <small class="empty">PEG وPEGY يُعدلان من بطاقة الشركة في صفحة الأصل.</small>`;
+    <small class="empty">PEG وPEGY يُحسبان تلقائياً من الربحية وعائد التوزيعات في القوائم.</small>`;
   const fairCard = mdlCard('القيمة العادلة السريعة وPEG',
     'ما أفعله: لا تُدخل شيئاً هنا. يحسب التطبيق متوسط مكرر الربحية التاريخي مضروباً في آخر ربحية، ورقم جراهام، وPEG وPEGY. الفائدة: نقاط مقارنة سريعة للتأكد من تقديرك، وليست قيمة نهائية.',
     fairBody);
