@@ -1216,15 +1216,23 @@ function sliceYear(sym) {
 /* ---- البيانات المالية: سنوي أو ربع سنوي، ثلاث قوائم ---- */
 let finView = { stmt: 'income', type: 'annual', key: null };
 
-// الفترات: سنوي '2025'، ربع سنوي '2025-Q1'
+// الفترات: سنوي '2025'، نصف سنوي '2025-H1'، ربع سنوي '2025-Q1'
+const PERIOD_TYPES = { annual: 'سنوي', semi: 'نصف سنوي', quarterly: 'ربع سنوي' };
+const PERIOD_SUBS = { semi: ['1', '2'], quarterly: ['1', '2', '3', '4'] };
+const PERIOD_SUB_PREFIX = { semi: 'H', quarterly: 'Q' };
+
+function periodKey(type, year, sub) {
+  return type === 'annual' ? String(year) : `${year}-${PERIOD_SUB_PREFIX[type]}${sub}`;
+}
+
 function finStore(sym, type) { return ((state.financials || {})[sym] || {})[type] || {}; }
 
 function finKeys(sym, type) { return Object.keys(finStore(sym, type)).sort().reverse(); }
 
 function prevKey(key, type) {
   if (type === 'annual') return String(Number(key) - 1);
-  const [y, q] = key.split('-Q');
-  return `${Number(y) - 1}-Q${q}`;
+  const [y, s] = key.split('-' + PERIOD_SUB_PREFIX[type]);
+  return periodKey(type, Number(y) - 1, s);
 }
 
 function finGet(sym, type, key, stmt, item) {
@@ -1258,13 +1266,13 @@ function setFinView(patch) {
 
 // يقرأ السنة والربع من النموذج ويجعل الفترة المعروضة هي المكتوبة
 function setFinKeyFromForm(form) {
-  finView.key = finView.type === 'annual' ? form.year.value : `${form.year.value}-Q${form.q ? form.q.value : 4}`;
+  finView.key = periodKey(finView.type, form.year.value, form.sub ? form.sub.value : 1);
   render();
 }
 
 function saveFinPeriod(sym, form) {
   const type = finView.type, stmt = finView.stmt;
-  const key = type === 'annual' ? form.year.value : `${form.year.value}-Q${form.q.value}`;
+  const key = periodKey(type, form.year.value, form.sub ? form.sub.value : null);
   const values = {};
   for (const [k] of FIN_STMTS[stmt].items) {
     const x = parseFloat(form[k].value);
@@ -1297,13 +1305,14 @@ function renderFinSection(sym) {
   const key = finView.key || keys[0] || null;
   const curYear = today().slice(0, 4);
   const curQ = Math.floor((Number(today().slice(5, 7)) - 1) / 3) + 1;
+  const curH = Math.ceil(Number(today().slice(5, 7)) / 6);
   const formYear = key ? key.slice(0, 4) : curYear;
-  const formQ = key && key.includes('-Q') ? key.slice(-1) : String(curQ);
+  const formSub = key && type !== 'annual' ? key.slice(-1) : String(type === 'semi' ? curH : curQ);
   const items = FIN_STMTS[stmt].items;
 
   const tabs = Object.entries(FIN_STMTS).map(([k, s]) =>
     `<button class="${k === stmt ? '' : 'ghost'}" onclick="setFinView({stmt:'${k}'})">${s.name}</button>`).join('');
-  const typeBtns = [['annual', 'سنوي'], ['quarterly', 'ربع سنوي']].map(([k, t]) =>
+  const typeBtns = Object.entries(PERIOD_TYPES).map(([k, t]) =>
     `<button class="${k === type ? '' : 'ghost'}" onclick="setFinView({type:'${k}'})">${t}</button>`).join('');
   const chips = keys.map(k => `<button class="${k === key ? '' : 'ghost'}" onclick="setFinView({key:'${k}'})">${k}</button>`).join('');
 
@@ -1320,7 +1329,7 @@ function renderFinSection(sym) {
 
   const entry = `<form class="tx" onsubmit="event.preventDefault(); saveFinPeriod('${sym}', this)">
       <label>السنة <input name="year" type="number" min="2000" max="2100" value="${formYear}" required onchange="setFinKeyFromForm(this.form)"></label>
-      ${type === 'quarterly' ? `<label>الربع <select name="q" onchange="setFinKeyFromForm(this.form)">${[1, 2, 3, 4].map(q => `<option value="${q}" ${String(q) === formQ ? 'selected' : ''}>Q${q}</option>`).join('')}</select></label>` : ''}
+      ${type !== 'annual' ? `<label>${type === 'semi' ? 'النصف' : 'الربع'} <select name="sub" onchange="setFinKeyFromForm(this.form)">${PERIOD_SUBS[type].map(s => `<option value="${s}" ${s === formSub ? 'selected' : ''}>${PERIOD_SUB_PREFIX[type]}${s}</option>`).join('')}</select></label>` : ''}
       ${items.map(([k, name]) => {
         const cur = key ? finGet(sym, type, key, stmt, k) : null;
         return `<label>${name} <input name="${k}" type="number" step="any" value="${cur === null ? '' : cur}"></label>`;
@@ -1450,12 +1459,12 @@ function finCharts(sym) {
 
 function exportFinCsv(sym) {
   const rows = [['الرمز', 'النوع', 'الفترة', 'القائمة', 'البند', 'القيمة']];
-  for (const type of ['annual', 'quarterly']) {
+  for (const type of Object.keys(PERIOD_TYPES)) {
     for (const key of finKeys(sym, type)) {
       for (const stmt of Object.keys(FIN_STMTS)) {
         for (const [k, name] of FIN_STMTS[stmt].items) {
           const x = finGet(sym, type, key, stmt, k);
-          if (x !== null) rows.push([sym, type === 'annual' ? 'سنوي' : 'ربع سنوي', key, FIN_STMTS[stmt].name, name, x]);
+          if (x !== null) rows.push([sym, PERIOD_TYPES[type], key, FIN_STMTS[stmt].name, name, x]);
         }
       }
     }
@@ -1471,11 +1480,13 @@ function exportFinCsv(sym) {
 // ----- التوقعات: سجل توقعات يُسجَّل مرة واحدة، ويتحقق تلقائياً من البيانات الفعلية -----
 const CLAIM_TOL = 5; // هامش السماح الافتراضي بالنسبة المئوية
 
+// المدى المستقبلي: سبع سنوات، وسنتان للنصف سنوي والربع سنوي
 function claimPeriods() {
   const y0 = Number(today().slice(0, 4));
   const out = [];
-  for (let y = y0; y <= y0 + 3; y++) out.push({ key: String(y), type: 'annual', label: `سنة ${y}` });
-  for (let y = y0; y <= y0 + 1; y++) for (let q = 1; q <= 4; q++) out.push({ key: `${y}-Q${q}`, type: 'quarterly', label: `Q${q} ${y}` });
+  for (let y = y0; y <= y0 + 6; y++) out.push({ key: String(y), type: 'annual', label: `سنة ${y}` });
+  for (let y = y0; y <= y0 + 2; y++) for (const h of PERIOD_SUBS.semi) out.push({ key: `${y}-H${h}`, type: 'semi', label: `H${h} ${y}` });
+  for (let y = y0; y <= y0 + 2; y++) for (const q of PERIOD_SUBS.quarterly) out.push({ key: `${y}-Q${q}`, type: 'quarterly', label: `Q${q} ${y}` });
   return out;
 }
 
@@ -1715,7 +1726,7 @@ function importFinCsv(file) {
         if (!sym) { skipped.push(i + 2); return; }
         if (typeName === 'معلومات عامة') { info.push({ sym, item: itemName, val: valStr }); return; }
         if (valStr === '') { blanks++; return; }
-        const type = typeName === 'سنوي' ? 'annual' : typeName === 'ربع سنوي' ? 'quarterly' : null;
+        const type = Object.keys(PERIOD_TYPES).find(k => PERIOD_TYPES[k] === typeName) || null;
         const hit = nameMap[`${stmtName}|${itemName}`];
         const val = parseFloat(valStr);
         if (!type || !period || !hit || isNaN(val)) { skipped.push(i + 2); return; }
@@ -1838,7 +1849,7 @@ function entSymbols() {
 }
 
 function entKey() {
-  return entState.type === 'annual' ? entState.year : `${entState.year}-Q${entState.q}`;
+  return periodKey(entState.type, entState.year, entState.q);
 }
 
 // قيم النموذج الحالي مجمّعة حسب القائمة
@@ -1908,7 +1919,7 @@ function entSave(e) {
   const v = entReadForm(form);
   const sym = entState.sym, type = entState.type, key = entKey();
   if (!sym) return;
-  if (!/^\d{4}$/.test(entState.year) || (type === 'quarterly' && !/^[1-4]$/.test(entState.q))) { alert('تحقق من السنة والربع'); return; }
+  if (!/^\d{4}$/.test(entState.year) || (type !== 'annual' && !PERIOD_SUBS[type].includes(entState.q))) { alert('تحقق من السنة والفترة الفرعية'); return; }
   const derived = form.elements.autoderive.checked ? entDerive(v) : [];
   const total = ENT_GROUPS.reduce((s, [g]) => s + Object.keys(v[g]).length, 0);
   if (!total) { alert('أدخل قيمة واحدة على الأقل'); return; }
@@ -1942,6 +1953,7 @@ function entPick(type, year, q) {
   entState.type = type;
   if (year) entState.year = year;
   if (q) entState.q = q;
+  if (type !== 'annual' && !PERIOD_SUBS[type].includes(entState.q)) entState.q = PERIOD_SUBS[type][0];
   render();
 }
 
@@ -1956,7 +1968,7 @@ function renderEntry() {
 
   const symOpts = syms.map(s => `<option value="${esc(s)}" ${s === sym ? 'selected' : ''}>${esc(s)} ${esc(metaOf(s).name || '')}</option>`).join('');
   const yearOpts = Array.from({ length: 8 }, (_, i) => y0 - i).map(y => `<option value="${y}" ${String(y) === entState.year ? 'selected' : ''}>${y}</option>`).join('');
-  const qOpts = [1, 2, 3, 4].map(q => `<option value="${q}" ${String(q) === entState.q ? 'selected' : ''}>Q${q}</option>`).join('');
+  const subOpts = (PERIOD_SUBS[entState.type] || []).map(s => `<option value="${s}" ${s === entState.q ? 'selected' : ''}>${PERIOD_SUB_PREFIX[entState.type]}${s}</option>`).join('');
 
   const groups = ENT_GROUPS.map(([g, name]) => `
     <div class="card">
@@ -1974,17 +1986,20 @@ function renderEntry() {
     const per = ((state.financials[sym] || {})[k.type] || {})[k.key] || {};
     return ['income', 'balance', 'cash'].reduce((s, g) => s + Object.keys(per[g] || {}).length, 0);
   };
+  const curQ = Math.floor((Number(today().slice(5, 7)) - 1) / 3) + 1;
+  const curH = Math.ceil(Number(today().slice(5, 7)) / 6);
   for (let y = y0; y >= 2022; y--) {
     rows.push({ type: 'annual', key: String(y), label: String(y) });
-    for (let q = 4; q >= 1; q--) if (y < y0 || q <= Math.floor((Number(today().slice(5, 7)) - 1) / 3) + 1) rows.push({ type: 'quarterly', key: `${y}-Q${q}`, label: `Q${q} ${y}` });
+    for (let h = 2; h >= 1; h--) if (y < y0 || h <= curH) rows.push({ type: 'semi', key: `${y}-H${h}`, label: `H${h} ${y}` });
+    for (let q = 4; q >= 1; q--) if (y < y0 || q <= curQ) rows.push({ type: 'quarterly', key: `${y}-Q${q}`, label: `Q${q} ${y}` });
   }
   const progress = rows.map(r => {
     const n = count({ type: r.type, key: r.key });
     const pct = Math.round((n / total) * 100);
     const color = n === 0 ? 'var(--mute)' : n >= total ? 'var(--pos)' : 'var(--warn)';
     const active = r.type === entState.type && r.key === key;
-    return `<tr class="${active ? 'ent-active' : ''}" onclick="entPick('${r.type}', '${r.type === 'annual' ? r.key : r.key.slice(0, 4)}', '${r.type === 'quarterly' ? r.key.slice(-1) : entState.q}')" style="cursor:pointer">
-      <td>${r.label}</td><td>${r.type === 'annual' ? 'سنوي' : 'ربع'}</td>
+    return `<tr class="${active ? 'ent-active' : ''}" onclick="entPick('${r.type}', '${r.key.slice(0, 4)}', '${r.type === 'annual' ? entState.q : r.key.slice(-1)}')" style="cursor:pointer">
+      <td>${r.label}</td><td>${PERIOD_TYPES[r.type]}</td>
       <td><span class="bar"><i style="width:${pct}%;background:${color}"></i></span></td>
       <td style="color:${color}">${n}/${total}</td></tr>`;
   }).join('');
@@ -1995,10 +2010,9 @@ function renderEntry() {
       <form id="entform" class="ent-head" onsubmit="entSave(event)">
         <label>الشركة<select name="sym" onchange="entState.sym=this.value; render()">${symOpts}</select></label>
         <label>النوع<span class="periods">
-          <button type="button" class="${entState.type === 'annual' ? '' : 'ghost'}" onclick="entPick('annual')">سنوي</button>
-          <button type="button" class="${entState.type === 'quarterly' ? '' : 'ghost'}" onclick="entPick('quarterly')">ربع سنوي</button></span></label>
+          ${Object.entries(PERIOD_TYPES).map(([k, t]) => `<button type="button" class="${entState.type === k ? '' : 'ghost'}" onclick="entPick('${k}')">${t}</button>`).join('')}</span></label>
         <label>السنة<select onchange="entPick(entState.type, this.value)">${yearOpts}</select></label>
-        ${entState.type === 'quarterly' ? `<label>الربع<select onchange="entPick(entState.type, null, this.value)">${qOpts}</select></label>` : ''}
+        ${entState.type !== 'annual' ? `<label>${entState.type === 'semi' ? 'النصف' : 'الربع'}<select onchange="entPick(entState.type, null, this.value)">${subOpts}</select></label>` : ''}
         <label class="ent-check"><input type="checkbox" name="autoderive" checked> احسب الخانات الفارغة تلقائياً</label>
         <button type="submit">حفظ ${key}</button>
         ${Object.keys(stored).length ? `<button type="button" class="red" onclick="entDelete()">حذف الفترة</button>` : ''}
