@@ -1128,7 +1128,8 @@ let detailSym = null;
 const FIN_STMTS = {
   income: { name: 'بيانات الدخل', items: [
     ['rev', 'إجمالي الإيرادات'], ['cogs', 'تكلفة السلع المباعة'], ['gross', 'الربح الإجمالي'],
-    ['opex', 'مصاريف التشغيل'], ['opinc', 'دخل التشغيل'], ['nonop', 'دخل غير تشغيلي'],
+    ['opex', 'مصاريف التشغيل'], ['sga', 'المصاريف البيعية والإدارية'], ['opinc', 'دخل التشغيل'],
+    ['fincost', 'تكاليف التمويل'], ['nonop', 'دخل غير تشغيلي'],
     ['pretax', 'الدخل قبل الضرائب'], ['tax', 'الضرائب'], ['net', 'صافي الربح'], ['eps', 'ربحية السهم (ريال)'],
   ] },
   balance: { name: 'بيان الموازنة', items: [
@@ -2312,6 +2313,60 @@ function altmanZ(sym, M, mk) {
   return { Z, zone, X };
 }
 
+// قواعد بافيت الثماني (معايير السوق السعودي). كل قاعدة تُقارن بمتوسط آخر 3 سنوات متاحة
+const BUFFETT_SECTOR_EXCLUDED = /بنوك|مصارف|تأمين|ريت/;
+const BUFFETT_RULES = [
+  { k: 'gm', name: 'هامش الربح الإجمالي (%)', core: false, rule: '35% فأكثر', ok: v => v >= 35 },
+  { k: 'nm', name: 'صافي هامش الربح (%)', core: true, rule: '15% فأكثر', ok: v => v >= 15 },
+  { k: 'de', name: 'الدين إلى حقوق المساهمين', core: false, rule: 'أقل من 1.0', ok: v => v < 1 },
+  { k: 'int', name: 'تكاليف التمويل ÷ دخل التشغيل (%)', core: false, rule: 'أقل من 20%', ok: v => v < 20 },
+  { k: 'pay', name: 'سنوات سداد الديون من صافي الربح', core: true, rule: '5 سنوات أو أقل', ok: v => v <= 5 },
+  { k: 'cap', name: 'النفقات الرأسمالية ÷ صافي الربح (%)', core: false, rule: 'أقل من 35%', ok: v => v < 35 },
+  { k: 'sga', name: 'المصاريف البيعية والإدارية ÷ إجمالي الربح (%)', core: true, rule: 'أقل من 35%', ok: v => v < 35 },
+];
+
+function buffettYear(sym, y) {
+  const f = (stmt, item) => fv(sym, y, stmt, item);
+  const pct = (a, b) => (a !== null && b ? (a / b) * 100 : null);
+  const rev = f('income', 'rev'), net = f('income', 'net'), debt = f('balance', 'debt');
+  const eq = f('balance', 'equity'), liab = f('balance', 'liab'), capex = f('cash', 'capex');
+  return {
+    gm: pct(f('income', 'gross'), rev),
+    nm: pct(net, rev),
+    de: liab !== null && eq ? liab / eq : null,
+    int: pct(f('income', 'fincost'), f('income', 'opinc')),
+    pay: debt !== null && net > 0 ? debt / net : null,
+    cap: capex !== null && net > 0 ? (Math.abs(capex) / net) * 100 : null,
+    sga: pct(f('income', 'sga'), f('income', 'gross')),
+  };
+}
+
+function buffettTests(sym) {
+  const years = annualYears(sym).slice(-3);
+  if (!years.length) return null;
+  if (BUFFETT_SECTOR_EXCLUDED.test(sectorOf(sym))) return { excluded: true };
+  const per = years.map(y => buffettYear(sym, y));
+  const rows = BUFFETT_RULES.map(r => {
+    const vals = per.map(x => x[r.k]);
+    const known = vals.filter(v => v !== null);
+    const avg = known.length ? known.reduce((a, b) => a + b, 0) / known.length : null;
+    return { ...r, vals, avg, ok: avg === null ? null : r.ok(avg) };
+  });
+  // نمو ربحية السهم: زيادة في كل سنة من آخر 5 سنوات (4 مقارنات متتالية)
+  const epsYears = annualYears(sym).slice(-5);
+  const eps = epsYears.map(y => fv(sym, y, 'income', 'eps'));
+  const pairs = eps.slice(1).map((e, i) => (e !== null && eps[i] !== null ? e > eps[i] : null));
+  const epsRow = {
+    k: 'eps', name: 'نمو ربحية السهم (زيادة في كل سنة من آخر 5)', core: false, rule: 'زيادة في 4 سنوات متتالية',
+    vals: [], avg: null,
+    ok: epsYears.length < 5 || pairs.some(p => p === null) ? null : pairs.every(Boolean),
+  };
+  const all = [...rows, epsRow];
+  const core = all.filter(r => r.core);
+  const verdict = core.some(r => r.ok === null) ? 'غير مكتمل' : core.every(r => r.ok) ? 'اجتاز القواعد الأساسية الثلاث' : 'لم يجتز القواعد الأساسية';
+  return { all, years, score: all.filter(r => r.ok === true).length, total: all.filter(r => r.ok !== null).length, verdict };
+}
+
 function mdlCard(title, explain, body) {
   return `<div class="card"><h3>${title}</h3>
     <details><summary>ما أفعله وما فائدته</summary><small class="empty">${explain}</small></details>
@@ -2500,7 +2555,21 @@ function renderModels() {
        ${mIn('interest', M.interest, 'مصروف الفائدة (آخر سنة)')}
      </div>`);
 
-  $('models').innerHTML = head + `<div class="grid2">${dcfCard}${revCard}${dupCard}${growthCard}${qualityCard}${multCard}${fairCard}${pioCard}${altCard}${debtCard}</div>`;
+  const bt = buffettTests(sym);
+  const fmtB = (v, r) => v === null ? '—' : r.k === 'de' ? N(v, 2) : r.k === 'pay' ? N(v, 1) : N(v, 1) + '%';
+  const buffetBody = !bt ? '<small class="empty">تحتاج قوائم سنوية لكل سنة لتطبيق القواعد.</small>'
+    : bt.excluded ? '<small class="warn">القواعد لا تنطبق على البنوك وشركات التأمين وصناديق الريت، لأن هيكل ديونها مختلف.</small>'
+    : `<div class="line"><span>الحكم</span><b>${bt.verdict}</b></div>
+       <div class="line"><span>المجموع</span><b>${bt.score} من ${bt.total} متاح</b></div>
+       <div class="wrap"><table class="mini"><tr><th>القاعدة</th>${bt.years.map(y => `<th>${y}</th>`).join('')}<th>المتوسط</th><th>المعيار</th><th>النتيجة</th></tr>
+       ${bt.all.map(r => `<tr><td>${r.core ? '<b>' + r.name + '</b>' : r.name}</td>${bt.years.map((_, i) => `<td>${r.vals.length ? fmtB(r.vals[i], r) : '—'}</td>`).join('')}<td>${r.avg === null ? '—' : fmtB(r.avg, r)}</td><td>${r.rule}</td><td>${r.ok === null ? '<span class="empty">غير متاح</span>' : r.ok ? '<span class="pos">مطابق</span>' : '<span class="neg">غير مطابق</span>'}</td></tr>`).join('')}
+       </table></div>
+       <small class="empty">الأسطر العريضة هي القواعد الأساسية الثلاث. تُقارن القواعد بمتوسط السنوات المتاحة، ونمو السهم يحتاج 5 سنوات. الديون هنا إجمالي المديونية وليست الطويلة الأجل فقط.</small>`;
+  const buffetCard = mdlCard('قواعد بافيت الثماني',
+    'ما أفعله: أحسب القواعد الثماني من القوائم السنوية وأقارنها بمعايير السوق السعودي. الفائدة: فحص سريع لاستمرار الربحية وقوة الميزانية. القاعدة الأهم: الشركة التي تجتاز القواعد الأساسية الثلاث (صافي هامش الربح، وسداد الديون، والمصاريف البيعية والإدارية) تدخل قائمة المراقبة. هذا الفحص لا يقرر الشراء، ولا يغني عن معرفة سعر السهم وتقييمه.',
+    buffetBody);
+
+  $('models').innerHTML = head + `<div class="grid2">${dcfCard}${revCard}${dupCard}${growthCard}${qualityCard}${multCard}${fairCard}${pioCard}${buffetCard}${altCard}${debtCard}</div>`;
 }
 
 /* ----- العرض ----- */
