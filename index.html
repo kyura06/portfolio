@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>متتبع المحفظة</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%232F7BFF'/%3E%3Cpath d='M4 17l5-5 4 4 7-7' stroke='%23fff' stroke-width='2.2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -180,6 +181,19 @@ body.comfy main section>.card{margin-bottom:14px}
   #printArea table{font-size:10px}
   #printArea .pos{color:#0a7d4d !important} #printArea .neg{color:#b3123a !important}
 }
+nav button{display:inline-flex;align-items:center}
+.ic{display:inline-flex;width:15px;height:15px;margin-inline-end:6px;flex:none}.ic svg{width:15px;height:15px}
+.coname{display:flex;align-items:center;gap:9px}
+.coname>span{display:block;min-width:0;line-height:1.35}
+.coicon{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;flex:none}
+.coicon svg{width:16px;height:16px}
+.tools .ibtn,.tools button.ibtn{width:36px;height:36px;padding:0;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.tools .ibtn .lbl{display:none}
+.tools .ibtn svg{width:18px;height:18px}
+.tools .ibtn .ic{margin:0}
+.tools .ibtn .moon{display:none}
+body.light .tools .ibtn .moon{display:inline-flex}
+body.light .tools .ibtn .sun{display:none}
 </style>
 </head>
 <body>
@@ -190,31 +204,31 @@ body.comfy main section>.card{margin-bottom:14px}
       <option value="avg">متوسط مرجح</option>
       <option value="fifo">FIFO</option>
     </select>
-    <button class="ghost" id="cur">عرض بالدولار</button>
-    <button class="ghost" id="rep">تصدير تقرير</button>
-    <button class="ghost" id="expPdf">تصدير PDF</button>
-    <button class="ghost" id="exp">تصدير نسخة</button>
-    <button class="ghost" id="expcsv">تصدير الصفقات CSV</button>
-    <button class="ghost" onclick="$('file').click()">استيراد</button>
-    <button class="ghost" onclick="$('fincsv').click()">استيراد بيانات مالية</button>
-    <button class="ghost" id="theme">الوضع الفاتح</button>
-    <button class="ghost" id="dens">عرض مريح</button>
-    <button class="ghost" id="resetOrder" title="إرجاع أقسام الملخص لترتيبها الأصلي">ترتيب الأقسام الأصلي</button>
-    <button class="ghost" id="lockbtn" title="يمنع فتح الموقع إلا بالرقم السري. قفل للواجهة فقط">قفل بالرقم السري</button>
+    <button class="ghost ibtn" id="cur" aria-label="عرض بالدولار" title="عرض بالدولار"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg><span class="lbl">عرض بالدولار</span></button>
+    <button class="ghost ibtn" id="rep" aria-label="تصدير تقرير" title="تصدير تقرير"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></svg><span class="lbl">تصدير تقرير</span></button>
+    <button class="ghost ibtn" id="expPdf" aria-label="تصدير PDF" title="تصدير PDF"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 11v6M9 14l3 3 3-3"/></svg><span class="lbl">تصدير PDF</span></button>
+    <button class="ghost ibtn" id="exp" aria-label="تصدير نسخة" title="تصدير نسخة"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg><span class="lbl">تصدير نسخة</span></button>
+    <button class="ghost ibtn" id="expcsv" aria-label="تصدير الصفقات CSV" title="تصدير الصفقات CSV"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg><span class="lbl">تصدير الصفقات CSV</span></button>
+    <button class="ghost ibtn" onclick="$('file').click()" aria-label="استيراد" title="استيراد"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5M12 3v12"/></svg><span class="lbl">استيراد</span></button>
+    <button class="ghost ibtn" onclick="$('fincsv').click()" aria-label="استيراد بيانات مالية" title="استيراد بيانات مالية"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M8 17v-5M13 17V8M18 17v-3"/></svg><span class="lbl">استيراد بيانات مالية</span></button>
+    <button class="ghost ibtn" id="theme" aria-label="الوضع الفاتح" title="الوضع الفاتح"><span class="ic sun"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span><span class="ic moon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span><span class="lbl">الوضع الفاتح</span></button>
+    <button class="ghost ibtn" id="dens" aria-label="عرض مريح" title="عرض مريح"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg><span class="lbl">عرض مريح</span></button>
+    <button class="ghost ibtn" id="resetOrder" title="إرجاع أقسام الملخص لترتيبها الأصلي" aria-label="ترتيب الأقسام الأصلي"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span class="lbl">ترتيب الأقسام الأصلي</span></button>
+    <button class="ghost ibtn" id="lockbtn" title="يمنع فتح الموقع إلا بالرقم السري. قفل للواجهة فقط" aria-label="قفل بالرقم السري"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="lbl">قفل بالرقم السري</span></button>
     <input type="file" id="fincsv" accept=".csv,text/csv" hidden>
     <input type="file" id="file" accept=".json" hidden>
   </div>
 </header>
 <div class="status" id="status"></div>
 <nav>
-  <button data-view="summary">الملخص</button>
-  <button data-view="assets">الأصول</button>
-  <button data-view="txs">الصفقات</button>
-  <button data-view="snaps">اللقطات</button>
-  <button data-view="analysis">التحليل والملاحظات</button>
-  <button data-view="entry">إدخال النتائج</button>
-  <button data-view="models">النماذج</button>
-  <button data-view="compare">مقارنة</button>
+  <button data-view="summary"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg></span>الملخص</button>
+  <button data-view="assets"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg></span>الأصول</button>
+  <button data-view="txs"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"/></svg></span>الصفقات</button>
+  <button data-view="snaps"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L8 6H4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-4l-1.5-2z"/><circle cx="12" cy="13" r="3"/></svg></span>اللقطات</button>
+  <button data-view="analysis"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18M7 14l4-4 4 4 5-5"/></svg></span>التحليل والملاحظات</button>
+  <button data-view="entry"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></span>إدخال النتائج</button>
+  <button data-view="models"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/></svg></span>النماذج</button>
+  <button data-view="compare"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/></svg></span>مقارنة</button>
 </nav>
 <div class="status" id="errs"></div>
 <div id="printArea"></div>
@@ -1493,7 +1507,43 @@ function renderFinSection(sym) {
 
 // ----- تفريعات عامة -----
 function daysBetween(a, b) { return (Date.parse(b) - Date.parse(a)) / 86400000; }
+// يحدّث نص زر الشريط العلوي (المخفي) وتلميحه وقراءته للشاشات
+function setLbl(id, text) { const b = $(id); const l = b.querySelector('.lbl'); if (l) l.textContent = text; b.title = text; b.setAttribute('aria-label', text); }
 function sectorOf(sym) { return (state.meta && state.meta[sym] && state.meta[sym].sector) || 'غير محدد'; }
+/* ----- أيقونات الشركات حسب القطاع (SVG داخلي بدون مكتبات) ----- */
+const ICON_PATHS = {
+  landmark: '<path d="M3 21h18M5 21V10M9 21V10M15 21V10M19 21V10M12 3 2 8h20z"/>',
+  flame: '<path d="M12 22c4-2 7-5.5 7-10 0-3-2-5-3-6-1 2-2 3-3 3 0-3-1-6-3-8 0 3-2 5-2 8 0 1-.5 2-1 2.5C6.5 13 5 14.5 5 17a7 7 0 0 0 7 5z"/>',
+  mountain: '<path d="M3 20l6-10 4 6 3-4 5 8z"/>',
+  building: '<rect x="4" y="2" width="16" height="20" rx="1"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
+  heart: '<path d="M19.5 12.6 12 20l-7.5-7.4A5 5 0 0 1 12 6a5 5 0 0 1 7.5 6.6z"/>',
+  cpu: '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/>',
+  bag: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/>',
+  factory: '<path d="M2 20V8l6 4V8l6 4V4h8v16z"/>',
+  truck: '<rect x="1" y="3" width="15" height="13"/><path d="M16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>',
+  briefcase: '<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>'
+};
+const SECTOR_ICON_RULES = [
+  [/بنك|بنوك|مصرف|تمويل|تأمين|تامين/, 'landmark'],
+  [/طاقة|بترول|نفط|كهرباء|غاز/, 'flame'],
+  [/تعدين|مواد|كيميائ|حديد|أسمنت|اسمنت|بتروكيم/, 'mountain'],
+  [/عقار|ريت/i, 'building'],
+  [/صحة|دواء|رعاية/, 'heart'],
+  [/تقنية|اتصالات|اتصال|برمج/, 'cpu'],
+  [/تجزئة|تجارة|استهلاك|أغذية|اغذية/, 'bag'],
+  [/صناع|سيارات|إنشاء|انشاء|بناء/, 'factory'],
+  [/نقل|لوجست|شحن|طيران/, 'truck']
+];
+const ICON_TINTS = ['#2F7BFF', '#00E08A', '#FFB020', '#FF3B5C', '#A855F7', '#14D9C4', '#FF7A1A', '#38BDF8', '#F472B6'];
+// أيقونة الشركة حسب القطاع: القطاع غير المحدد يظهر بحقيبة رمادية
+function coIcon(sym) {
+  const sec = sectorOf(sym);
+  const rule = sec !== 'غير محدد' && SECTOR_ICON_RULES.find(([re]) => re.test(sec));
+  const key = rule ? rule[1] : 'briefcase';
+  const keys = Object.keys(ICON_PATHS);
+  const tint = rule ? ICON_TINTS[keys.indexOf(key) % ICON_TINTS.length] : '#8E93A8';
+  return `<span class="coicon" title="${esc(sec)}" style="background:${tint}22;color:${tint}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[key]}</svg></span>`;
+}
 function metaOf(sym) { return (state.meta && state.meta[sym]) || {}; }
 
 // توزيعات السهم خلال آخر 365 يوماً، بعملة الأصل نفسها (التكلفة بالعملة نفسها فتصح النسبة)
@@ -2175,9 +2225,9 @@ function bindBlockDrag() {
 function applyUi() {
   document.body.classList.toggle('light', ui.theme === 'light');
   document.body.classList.toggle('comfy', ui.density === 'comfy');
-  $('theme').textContent = ui.theme === 'light' ? 'الوضع الداكن' : 'الوضع الفاتح';
-  $('dens').textContent = ui.density === 'comfy' ? 'عرض مضغوط' : 'عرض مريح';
-  $('lockbtn').textContent = pinRec() && cryptoOk() ? 'إزالة القفل' : 'قفل بالرقم السري';
+  setLbl('theme', ui.theme === 'light' ? 'الوضع الداكن' : 'الوضع الفاتح');
+  setLbl('dens', ui.density === 'comfy' ? 'عرض مضغوط' : 'عرض مريح');
+  setLbl('lockbtn', pinRec() && cryptoOk() ? 'إزالة القفل' : 'قفل بالرقم السري');
   applyBlockOrder();
 }
 
@@ -2960,7 +3010,7 @@ function render() {
   if (pricesAtMs && Date.now() - pricesAtMs > 3 * 86400000) $('status').textContent += ' | تنبيه: الأسعار المحفوظة أقدم من 3 أيام';
   const kb = storageKB();
   if (kb > 3500) $('status').textContent += ` | تنبيه: التخزين المحلي ${Math.round(kb)} كيلوبايت من نحو 5000`;
-  $('cur').textContent = cur === 'SAR' ? 'عرض بالدولار' : 'عرض بالريال';
+  setLbl('cur', cur === 'SAR' ? 'عرض بالدولار' : 'عرض بالريال');
 
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   document.querySelectorAll('section[data-sec]').forEach(s => s.hidden = s.dataset.sec !== view);
@@ -3322,7 +3372,7 @@ function renderAssets(c, v, label) {
   $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>نسبة الربح</th><th>عائد التوزيع 12 شهراً (على التكلفة)</th><th>الإجمالي</th><th>إجمالي التكلفة (${label})</th><th>متوسط التكلفة للسهم</th><th>السعر الحالي</th><th>القيمة الحالية (${label})</th><th>الوزن في المحفظة</th></tr>` +
     (list.length ? '' : '<tr><td class="empty" colspan="11">لا توجد شركة تطابق البحث</td></tr>') +
     list.map(h => `<tr onclick="openAsset('${h.symbol}')" style="cursor:pointer">
-      <td><b>${tagDot(h.symbol)}${esc(h.name)}</b><br><small>${esc(h.symbol)}</small></td>
+      <td><div class="coname">${coIcon(h.symbol)}<span><b>${tagDot(h.symbol)}${esc(h.name)}</b><br><small>${esc(h.symbol)}</small></span></div></td>
       <td>${esc(TYPE_LABEL[h.type] || h.type)}</td>
       <td>${num(h.qty, 0)}</td>
       <td>${pctCell(h.pnlPct)}</td>
