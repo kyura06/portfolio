@@ -2653,9 +2653,10 @@ function renderSummary(c, v, label) {
 }
 
 // ----- توزيع الشركات (دائري) -----
-const PALETTE = ['#2F7BFF', '#00E08A', '#FFB020', '#FF3B5C', '#A855F7', '#14D9C4', '#FFE14D', '#FF7A1A', '#38BDF8', '#F472B6'];
+const PALETTE = ['#2F7BFF', '#00E08A', '#FFB020', '#FF3B5C', '#A855F7', '#14D9C4', '#FFE14D', '#FF7A1A', '#38BDF8', '#F472B6', '#84CC16', '#94A3B8', '#E879F9', '#0EA5E9', '#F97316', '#22C55E'];
 
 function pieSvg(items) {
+  items = items.slice().sort((a, b) => b.w - a.w);
   const total = items.reduce((s, i) => s + i.w, 0);
   if (!total) return '<p class="empty">لا توزيع بعد</p>';
   const cx = 100, cy = 100, R = 90;
