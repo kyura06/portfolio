@@ -1415,6 +1415,14 @@ function daysBetween(a, b) { return (Date.parse(b) - Date.parse(a)) / 86400000; 
 function sectorOf(sym) { return (state.meta && state.meta[sym] && state.meta[sym].sector) || 'غير محدد'; }
 function metaOf(sym) { return (state.meta && state.meta[sym]) || {}; }
 
+// اسم الشركة للعرض: من بيانات الشركة، وإلا من الصفقات (لأن بعض الرموز لم يُحفظ لها اسم في البيانات)
+function nameOf(sym) {
+  const m = metaOf(sym).name;
+  if (m) return m;
+  for (let i = state.txs.length - 1; i >= 0; i--) if (state.txs[i].symbol === sym && state.txs[i].name) return state.txs[i].name;
+  return '';
+}
+
 // توزيعات السهم خلال آخر 365 يوماً، بعملة الأصل نفسها (التكلفة بالعملة نفسها فتصح النسبة)
 function divLast12(sym) {
   const cut = daysAgo(365);
@@ -1526,12 +1534,18 @@ function renderAlerts(c) {
 }
 
 // ----- توزيع المحفظة حسب القطاع -----
+// وزن المركز في الرسوم الدائرية: نسبة تكلفته (بالريال) من إجمالي تكلفة المحفظة
+function costWeight(c, h) {
+  return h.cost > 0 && c.costSAR > 0 ? (h.cost * (h.currency === 'USD' ? ENGINE.USD_SAR_PEG : 1)) / c.costSAR * 100 : 0;
+}
+
 function renderSectors(c) {
   const bySector = {};
   c.holdings.forEach(h => {
-    if (h.weight === null || h.weight <= 0) return;
+    const w = costWeight(c, h);
+    if (w <= 0) return;
     const s = sectorOf(h.symbol);
-    bySector[s] = (bySector[s] || 0) + h.weight;
+    bySector[s] = (bySector[s] || 0) + w;
   });
   const items = Object.entries(bySector).map(([label, w]) => ({ label, w }));
   $('sectors').innerHTML = items.length ? pieSvg(items) : '<p class="empty">لا توزيع بعد</p>';
@@ -2121,7 +2135,7 @@ function renderEntry() {
   const stored = ((state.financials[sym] || {})[entState.type] || {})[key] || {};
   const y0 = Number(today().slice(0, 4));
 
-  const symOpts = syms.map(s => `<option value="${esc(s)}" ${s === sym ? 'selected' : ''}>${esc(s)} ${esc(metaOf(s).name || '')}</option>`).join('');
+  const symOpts = syms.map(s => `<option value="${esc(s)}" ${s === sym ? 'selected' : ''}>${esc(s)} ${esc(nameOf(s))}</option>`).join('');
   const yearOpts = Array.from({ length: 13 }, (_, i) => y0 + 5 - i).map(y => `<option value="${y}" ${String(y) === entState.year ? 'selected' : ''}>${y}${y > y0 ? ' (مستقبلية)' : ''}</option>`).join('');
   const subOpts = (PERIOD_SUBS[entState.type] || []).map(s => `<option value="${s}" ${s === entState.q ? 'selected' : ''}>${PERIOD_SUB_PREFIX[entState.type]}${s}</option>`).join('');
 
@@ -2298,7 +2312,7 @@ function renderModels() {
   const mk = mktOf(sym);
   const years = annualYears(sym);
   const sec = sectorOf(sym);
-  const sel = `<select onchange="mdlSym=this.value; render()">${syms.map(s => `<option value="${esc(s)}" ${s === sym ? 'selected' : ''}>${esc(s)} ${esc(metaOf(s).name || '')}</option>`).join('')}</select>`;
+  const sel = `<select onchange="mdlSym=this.value; render()">${syms.map(s => `<option value="${esc(s)}" ${s === sym ? 'selected' : ''}>${esc(s)} ${esc(nameOf(s))}</option>`).join('')}</select>`;
   const mIn = (field, val, label, step = 'any') =>
     `<label>${label}<input type="number" step="${step}" value="${val ?? ''}" onchange="mdlSet('${sym}','${field}',this.value===''?null:Number(this.value))"></label>`;
   const N = (x, d = 1) => (x === null || x === undefined || Number.isNaN(x) ? '—' : num(x, d));
@@ -2626,8 +2640,8 @@ function renderSummary(c, v, label) {
     ? tt.map(([t, val]) => `<span>${esc(TYPE_LABEL[t] || t)}</span><b>${num(c.valueSAR ? val / c.valueSAR * 100 : 0, 1)}%</b>`).join('')
     : '<p class="empty">لا توزيع بعد</p>';
 
-  $('pie').innerHTML = pieSvg(c.holdings.filter(h => h.value !== null && h.weight > 0)
-    .map(h => ({ label: `${h.symbol} ${h.name}`, w: h.weight })));
+  $('pie').innerHTML = pieSvg(c.holdings.filter(h => costWeight(c, h) > 0)
+    .map(h => ({ label: `${h.symbol} ${h.name}`, w: costWeight(c, h) })));
   renderPerf(v, label);
   renderSectors(c);
   renderAlerts(c);
@@ -2919,7 +2933,7 @@ const TX_SIDE = { buy: 'شراء', sell: 'بيع', dividend: 'توزيع', depos
 let txQuery = '';
 let lastTxArgs = [() => '', ''];
 function txMatches(t, q) {
-  const hay = [t.symbol, metaOf(t.symbol).name, TX_SIDE[t.side], t.side, t.date, t.currency, t.memo,
+  const hay = [t.symbol, nameOf(t.symbol), TX_SIDE[t.side], t.side, t.date, t.currency, t.memo,
     t.qty, t.price, t.amount, t.fee, t.ratio].filter(x => x !== undefined && x !== null && x !== '')
     .map(x => String(x).toLowerCase()).join(' | ');
   return q.trim().toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w));
