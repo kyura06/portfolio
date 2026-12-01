@@ -62,7 +62,6 @@ td{font-family:"IBM Plex Mono",monospace;direction:ltr}
 tr:hover td{background:#0F0F18}
 td:first-child,td:nth-child(2){font-family:inherit}
 .empty{color:var(--mute);text-align:center;padding:10px;font-family:inherit}
-.head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
 .targets{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:6px;margin-bottom:6px}
 .targets label,.addnote{display:flex;flex-direction:column;gap:2px;color:var(--mute);font-size:11px}
 .note{border-top:1px solid var(--line);padding:5px 0}
@@ -171,6 +170,16 @@ body.comfy main section>.card{margin-bottom:14px}
 [hidden]{display:none !important}
 [data-block]{transition:opacity .15s}
 .grip{cursor:grab;color:var(--mute);margin-inline-end:6px;user-select:none;font-size:14px}
+#printArea{display:none}
+@media print{
+  body.printing{background:#fff !important;color:#000 !important}
+  body.printing>*:not(#printArea){display:none !important}
+  #printArea{display:block !important;color:#000;background:#fff;padding:6px}
+  #printArea .card{border:1px solid #bbb;background:#fff;color:#000;box-shadow:none;page-break-inside:avoid}
+  #printArea .card b,#printArea .card small,#printArea .card em,#printArea td,#printArea th,#printArea h2,#printArea h3,#printArea p{color:#000 !important}
+  #printArea table{font-size:10px}
+  #printArea .pos{color:#0a7d4d !important} #printArea .neg{color:#b3123a !important}
+}
 </style>
 </head>
 <body>
@@ -183,6 +192,7 @@ body.comfy main section>.card{margin-bottom:14px}
     </select>
     <button class="ghost" id="cur">عرض بالدولار</button>
     <button class="ghost" id="rep">تصدير تقرير</button>
+    <button class="ghost" id="expPdf">تصدير PDF</button>
     <button class="ghost" id="exp">تصدير نسخة</button>
     <button class="ghost" id="expcsv">تصدير الصفقات CSV</button>
     <button class="ghost" onclick="$('file').click()">استيراد</button>
@@ -207,6 +217,7 @@ body.comfy main section>.card{margin-bottom:14px}
   <button data-view="compare">مقارنة</button>
 </nav>
 <div class="status" id="errs"></div>
+<div id="printArea"></div>
 <div id="lock" hidden style="position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:99;padding:16px">
   <form id="lockform" class="card" style="width:min(300px,92vw);margin:0">
     <h3>التطبيق مقفل</h3>
@@ -684,6 +695,7 @@ const today = () => {
 let state = load();
 let prices = {};          // يُملأ من prices.json عند توفره
 let pricesAsOf = null;
+let pricesAtMs = null;
 let view = 'summary';
 let currency = 'SAR';    // SAR | USD
 let method = 'avg';      // avg | fifo
@@ -700,6 +712,13 @@ function load() {
   } catch (_) { /* بيانات تالفة: نبدأ من جديد دون انهيار */ }
   return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {}, meta: {}, forecasts: {}, claims: {}, insights: {}, settings: {} };
 }
+// نسخ الاستيراد الاحتياطية: نحتفظ بآخر عدد محدد فقط
+function pruneBackups(keep) {
+  const prefix = STORE_KEY + '_backup_';
+  const ts = k => Number(k.slice(prefix.length));
+  Object.keys(localStorage).filter(k => k.startsWith(prefix)).sort((a, b) => ts(b) - ts(a)).slice(keep)
+    .forEach(k => localStorage.removeItem(k));
+}
 function save() {
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
 }
@@ -712,7 +731,7 @@ const REFRESH_MS = 15 * 60 * 1000;
 function loadCachedPrices() {
   try {
     const d = JSON.parse(localStorage.getItem(PRICES_KEY));
-    if (d && d.prices) { prices = d.prices; pricesAsOf = d.asOf || null; }
+    if (d && d.prices) { prices = d.prices; pricesAsOf = d.asOf || null; pricesAtMs = d.at || null; }
   } catch (_) { /* لا شيء محفوظ بعد */ }
 }
 
@@ -755,8 +774,12 @@ async function refreshPrices() {
     } catch (_) { failed.push(key); }
     await new Promise(res => setTimeout(res, 1200));
   }
-  pricesAsOf = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Riyadh', hour12: false });
-  localStorage.setItem(PRICES_KEY, JSON.stringify({ prices, asOf: pricesAsOf }));
+  // لا نعلن تحديثاً إذا فشلت كل الرموز (مثلاً توقف الـ Worker)
+  if (!symbols.length || failed.length < symbols.length) {
+    pricesAsOf = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Riyadh', hour12: false });
+    pricesAtMs = Date.now();
+  }
+  localStorage.setItem(PRICES_KEY, JSON.stringify({ prices, asOf: pricesAsOf, at: pricesAtMs }));
   recordIntraday();
   refreshing = false;
   if (failed.length) console.warn('أسعار لم تُجلب:', failed.join(', '));
@@ -775,7 +798,9 @@ function valuateState(txs) {
 }
 
 /* ----- تسجيل الصفقات ----- */
+const SYMBOL_RE = /^[A-Z0-9.\-]{1,15}$/;
 function addTx(t) {
+  if (!SYMBOL_RE.test(String(t.symbol || ''))) return 'الرمز يجب أن يحتوي حروفاً إنجليزية أو أرقاماً أو نقطة أو شرطة فقط';
   const errs = ENGINE.validateTx(t);
   if (errs.length) return errs[0];
   const check = ENGINE.replay([...state.txs, t], { method });
@@ -1018,6 +1043,7 @@ function setTarget(sym, field, value) {
 function addWatch(sym) {
   sym = (sym || '').trim().toUpperCase();
   if (!sym || state.watchlist.includes(sym)) return;
+  if (!SYMBOL_RE.test(sym)) { alert('الرمز يجب أن يحتوي حروفاً إنجليزية أو أرقاماً أو نقطة أو شرطة فقط'); return; }
   state.watchlist.push(sym);
   save(); render();
   refreshPrices();
@@ -1549,6 +1575,33 @@ function startBuy(sym) {
 }
 
 // ----- التنبيهات -----
+// موعد المراجعة = نهاية الفترة + تأخر نشر القوائم (تقدير: 90 يوماً للسنوية، 45 يوماً لغيرها)
+const REVIEW_LAG_DAYS = { annual: 90, semi: 45, quarterly: 45 };
+const REMINDER_DAYS = 7;
+function periodEndDate(type, key) {
+  const y = key.slice(0, 4);
+  if (type === 'annual') return `${y}-12-31`;
+  if (type === 'semi') return key.endsWith('H1') ? `${y}-06-30` : `${y}-12-31`;
+  return ['', `${y}-03-31`, `${y}-06-30`, `${y}-09-30`, `${y}-12-31`][Number(key.slice(-1))];
+}
+function addDaysStr(date, n) {
+  const d = new Date(date + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function claimReminders() {
+  const out = [];
+  for (const sym of Object.keys(state.claims || {})) {
+    for (const c of claimsOf(sym)) {
+      const st = claimStatus(sym, c);
+      if (st.st !== 'pending') continue;
+      const review = addDaysStr(periodEndDate(c.type, c.period), REVIEW_LAG_DAYS[c.type] || 45);
+      if (today() >= addDaysStr(review, -REMINDER_DAYS)) out.push(`${sym}: موعد مراجعة توقع «${st.def[1]}» للفترة ${c.period} قد حان أو اقترب (${review})`);
+    }
+  }
+  return out;
+}
+
 function alertsList(c) {
   const out = [];
   const priceOf = s => {
@@ -1580,6 +1633,7 @@ function alertsList(c) {
     if (!fu) out.push(`لم تُدخل البيانات المالية لـ ${h.symbol} بعد`);
     else if (daysBetween(fu, today()) > 180) out.push(`مر أكثر من 6 أشهر على آخر تحديث لبيانات ${h.symbol}`);
   }
+  out.push(...claimReminders());
   return out;
 }
 
@@ -2176,12 +2230,28 @@ function forgetPin() {
   hideLock(); applyUi();
 }
 
+/* ----- تصدير PDF: يُطبع الملخص والأصول فقط عبر حوار الطباعة (حفظ كـ PDF) ----- */
+function exportPdf() {
+  const c = current();
+  const label = currency === 'SAR' ? 'ريال' : 'دولار';
+  renderSummary(c, toView, label);
+  renderAssets(c, toView, label);
+  $('printArea').innerHTML = `<h2>تقرير المحفظة: ${today()}</h2>
+    <p>${esc(pricesAsOf ? 'آخر تحديث للأسعار: ' + pricesAsOf : 'الأسعار غير متوفرة حالياً')}</p>
+    <div class="cards">${$('cards').innerHTML}</div>
+    <h3>الأصول</h3><div class="wrap"><table>${$('assets').innerHTML}</table></div>`;
+  document.body.classList.add('printing');
+  window.print();
+  setTimeout(() => document.body.classList.remove('printing'), 500);
+}
+
 /* ----- الأحداث ----- */
 function bind() {
   document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; render(); });
   $('tx-cancel').onclick = cancelEdit;
   $('theme').onclick = () => { ui.theme = ui.theme === 'light' ? 'dark' : 'light'; saveUi(); applyUi(); };
   $('dens').onclick = () => { ui.density = ui.density === 'comfy' ? 'compact' : 'comfy'; saveUi(); applyUi(); };
+  $('expPdf').onclick = exportPdf;
   $('resetOrder').onclick = () => { delete ui.order; saveUi(); location.reload(); };
   $('lockbtn').onclick = togglePin;
   $('lockform').onsubmit = unlockSubmit;
@@ -2236,6 +2306,7 @@ function bind() {
       if (check.errors.length) { alert('الملف فيه أخطاء: ' + check.errors[0].msg); return; }
       if (!confirm('سيُستبدل الحالي بمحتوى الملف. نسخة احتياطية تلقائية ستُحفظ قبل ذلك. متابعة؟')) return;
       localStorage.setItem(STORE_KEY + '_backup_' + Date.now(), localStorage.getItem(STORE_KEY) || '');
+      pruneBackups(5);
       state = {
         txs: d.txs, snapshots: Array.isArray(d.snapshots) ? d.snapshots : [],
         targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
@@ -2871,6 +2942,10 @@ function renderModels() {
 }
 
 /* ----- العرض ----- */
+function storageKB() {
+  try { return Object.keys(localStorage).reduce((s, k) => s + (k.length + (localStorage.getItem(k) || '').length) * 2, 0) / 1024; }
+  catch (_) { return 0; }
+}
 function render() {
   ensureSnapshots();
   const c = current();
@@ -2882,6 +2957,9 @@ function render() {
     ? `آخر تحديث للأسعار: ${pricesAsOf}`
     : 'الأسعار غير متوفرة حالياً، تُعرض آخر قيم محفوظة';
   $('status').textContent += ' | ' + histStatus;
+  if (pricesAtMs && Date.now() - pricesAtMs > 3 * 86400000) $('status').textContent += ' | تنبيه: الأسعار المحفوظة أقدم من 3 أيام';
+  const kb = storageKB();
+  if (kb > 3500) $('status').textContent += ` | تنبيه: التخزين المحلي ${Math.round(kb)} كيلوبايت من نحو 5000`;
   $('cur').textContent = cur === 'SAR' ? 'عرض بالدولار' : 'عرض بالريال';
 
   document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === view));
@@ -3094,7 +3172,14 @@ function weekFlowsSAR(txs, after, upto) {
 // سلسلة أسبوعية من أول صفقة حتى اليوم.
 // index: العائد المرجّح بالزمن (Modified Dietz أسبوعياً مع ربط الأسابيع)، لا يتأثر بحجم الشراء أو البيع.
 // pnl: الربح الكلي (غير المحقق + المحقق + التوزيعات) بالريال.
+let perfCache = { key: null, value: null };
 function perfSeries(stepDays = 7, from = null) {
+  const histSig = Object.entries(histStore).map(([k, h]) => [k, h.dates.length, h.closes.length, h.dates[h.dates.length - 1] || '']);
+  const key = JSON.stringify([stepDays, from, method, today(), state.txs, histSig]);
+  if (perfCache.key !== key) perfCache = { key, value: perfSeriesCompute(stepDays, from) };
+  return perfCache.value;
+}
+function perfSeriesCompute(stepDays = 7, from = null) {
   if (!state.txs.length) return [];
   const sorted = [...state.txs].sort((a, b) => a.date.localeCompare(b.date));
   const first = sorted[0].date;
@@ -3162,7 +3247,10 @@ function renderDayPerf(v, label, btns) {
   const samples = loadIntra()[today()] || [];
   const base = d ? d.base : (samples[0] ? samples[0].v : null);
   const pts = base ? samples.map(s => ({ date: new Date(s.t).toISOString(), y: (s.v / base - 1) * 100 })) : [];
+  const staleSyms = d ? d.detail.filter(x => x.baseDate && daysBetween(x.baseDate, today()) > 4).map(x => x.sym) : [];
+  const staleNote = staleSyms.length ? `<p class="warn" style="font-size:12px">أساس الحساب قديم لهذه الرموز (أكثر من 4 أيام): ${esc(staleSyms.join('، '))}</p>` : '';
   const cards = d ? `
+    ${staleNote}
     <div class="cards">
       <div class="card"><small>التغير منذ الإقفال السابق</small><b class="${cls(d.change)}">${signed(v(d.change))}</b><em>${label}</em></div>
       <div class="card"><small>نسبة التغير</small><b class="${cls(d.pct)}">${signed(d.pct, 2)}%</b><em>على قيمة الإقفال السابق</em></div>
