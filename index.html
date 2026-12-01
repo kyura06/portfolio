@@ -148,6 +148,29 @@ main section>.card{margin-bottom:8px}
 @media(max-width:760px){.ins{grid-template-columns:1fr}}
 .clickrow{cursor:pointer}
 .head{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+/* الوضع الفاتح */
+body.light{--bg:#F4F6FA;--card:#FFFFFF;--line:#DDE2EC;--txt:#111827;--mute:#5B6270}
+body.light select,body.light input{background:#FFFFFF;color:#111827;border-color:#C9D0DC}
+body.light button.ghost,body.light nav button{background:#FFFFFF;color:#111827;border-color:#C9D0DC}
+body.light nav button.active,body.light nav button.on{background:linear-gradient(135deg,#2F7BFF,#A855F7);color:#fff;border-color:transparent}
+#compare td,#compare th{font-family:inherit;direction:rtl;text-align:right}
+body.light tr:hover td{background:#F0F3F9}
+body.light .badge,body.light .bar,body.light .tag{background:#E8ECF3}
+body.light .ent-active td{background:#EAF1FF}
+body.light .mini input{background:#FFFFFF;border-color:#C9D0DC;color:#111827}
+body.light .mini input.ov{border-color:#C98A00;color:#9A6700}
+body.light .card{box-shadow:none}
+body.light .card b{text-shadow:none}
+/* العرض المريح: مسافات أكبر */
+body.comfy .card{padding:16px 18px}
+body.comfy th,body.comfy td{padding:8px 10px}
+body.comfy .cards{gap:12px}
+body.comfy .periods{margin-bottom:12px}
+body.comfy .periods button{padding:6px 12px;font-size:13px}
+body.comfy main section>.card{margin-bottom:14px}
+[hidden]{display:none !important}
+[data-block]{transition:opacity .15s}
+.grip{cursor:grab;color:var(--mute);margin-inline-end:6px;user-select:none;font-size:14px}
 </style>
 </head>
 <body>
@@ -164,6 +187,10 @@ main section>.card{margin-bottom:8px}
     <button class="ghost" id="expcsv">تصدير الصفقات CSV</button>
     <button class="ghost" onclick="$('file').click()">استيراد</button>
     <button class="ghost" onclick="$('fincsv').click()">استيراد بيانات مالية</button>
+    <button class="ghost" id="theme">الوضع الفاتح</button>
+    <button class="ghost" id="dens">عرض مريح</button>
+    <button class="ghost" id="resetOrder" title="إرجاع أقسام الملخص لترتيبها الأصلي">ترتيب الأقسام الأصلي</button>
+    <button class="ghost" id="lockbtn" title="يمنع فتح الموقع إلا بالرقم السري. قفل للواجهة فقط">قفل بالرقم السري</button>
     <input type="file" id="fincsv" accept=".csv,text/csv" hidden>
     <input type="file" id="file" accept=".json" hidden>
   </div>
@@ -177,28 +204,43 @@ main section>.card{margin-bottom:8px}
   <button data-view="analysis">التحليل والملاحظات</button>
   <button data-view="entry">إدخال النتائج</button>
   <button data-view="models">النماذج</button>
+  <button data-view="compare">مقارنة</button>
 </nav>
 <div class="status" id="errs"></div>
+<div id="lock" hidden style="position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:99;padding:16px">
+  <form id="lockform" class="card" style="width:min(300px,92vw);margin:0">
+    <h3>التطبيق مقفل</h3>
+    <input id="pinIn" type="password" inputmode="numeric" autocomplete="off" placeholder="الرقم السري">
+    <button type="submit" style="margin-top:8px;width:100%">فتح</button>
+    <p id="lockErr" class="warn" style="font-size:12px;margin:6px 0 0"></p>
+    <button type="button" class="ghost" id="lockForget" style="margin-top:8px;width:100%">نسيت الرقم: أزل القفل فقط</button>
+    <small class="empty">قفل للواجهة فقط. البيانات لا تُشفّر، ومن يعرف طريقة فحص المتصفح يمكنه الوصول إليها.</small>
+  </form>
+</div>
 
 <main>
   <section data-sec="summary">
     <div id="summary-missing"></div>
-    <div class="cards" id="cards"></div>
-    <div class="card"><h3>أداء المحفظة</h3><div id="perf"></div></div>
-    <div class="card"><h3>أداء الأسهم اليوم</h3><div id="dayx"></div></div>
-    <div class="grid2">
+    <div class="cards" id="cards" data-block="cards"></div>
+    <div class="card" data-block="perf"><h3>أداء المحفظة</h3><div id="perf"></div></div>
+    <div class="card" data-block="dayx"><h3>أداء الأسهم اليوم</h3><div id="dayx"></div></div>
+    <div class="grid2" data-block="pie">
       <div class="card"><h3>توزيع الشركات (بالتكلفة)</h3><div id="pie"></div></div>
       <div class="card"><h3>التوزيع حسب النوع</h3><div class="alloc" id="alloc"></div>
         <h3 style="margin-top:18px">التوزيع حسب القطاع (بالتكلفة)</h3><div id="sectors"></div></div>
     </div>
-    <div class="grid3">
+    <div class="grid3" data-block="best">
       <div class="card"><h3>أعلى الأرباح غير المحققة</h3><div id="best"></div></div>
       <div class="card"><h3>أعلى الخسائر غير المحققة</h3><div id="worst"></div></div>
       <div class="card"><h3>أعلى الأصول أداءً (مع التوزيعات)</h3><div id="topTotal"></div></div>
     </div>
-    <div class="card"><h3>التنبيهات</h3><div id="alerts"></div></div>
+    <div class="card" data-block="alerts"><h3>التنبيهات</h3><div id="alerts"></div></div>
   </section>
   <section data-sec="assets" hidden>
+    <div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <input id="assetSearch" type="search" placeholder="ابحث عن شركة بالاسم أو الرمز..." oninput="filterAssets(this.value)" style="flex:1;min-width:200px">
+      <small id="assetCount" class="empty"></small>
+    </div>
     <div class="card wrap"><table id="assets"></table></div>
   </section>
 
@@ -253,6 +295,7 @@ main section>.card{margin-bottom:8px}
   </section>
 
   <section data-sec="analysis" hidden>
+    <div class="card"><h3>سجل التغييرات</h3><div id="changelog"></div></div>
     <div class="card">
       <h3>قائمة المتابعة</h3>
       <form id="wadd" class="tx"><label>الرمز <input name="sym" placeholder="1120"></label><button type="submit">إضافة للمتابعة</button></form>
@@ -264,6 +307,14 @@ main section>.card{margin-bottom:8px}
   <section data-sec="models" hidden><div id="models"></div></section>
   <section data-sec="detail" hidden>
     <div id="detail"></div>
+  </section>
+
+  <section data-sec="compare" hidden>
+    <div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <label style="display:flex;gap:6px;align-items:center">الشركة الأولى <select id="cmpA" style="width:auto;min-width:180px"></select></label>
+      <label style="display:flex;gap:6px;align-items:center">الشركة الثانية <select id="cmpB" style="width:auto;min-width:180px"></select></label>
+    </div>
+    <div class="card wrap" id="compare"></div>
   </section>
 
   <section data-sec="snaps" hidden>
@@ -644,7 +695,7 @@ function load() {
       txs: d.txs, snapshots: d.snapshots || [],
       targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
       financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-      claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}, finLog: d.finLog || []
+      claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}, finLog: d.finLog || [], changelog: d.changelog || []
     };
   } catch (_) { /* بيانات تالفة: نبدأ من جديد دون انهيار */ }
   return { txs: [], snapshots: [], targets: {}, watchlist: [], notes: {}, financials: {}, meta: {}, forecasts: {}, claims: {}, insights: {}, settings: {} };
@@ -1439,8 +1490,17 @@ function tagPicker(sym) {
     `<button type="button" title="${k}" onclick="setTag('${esc(sym)}','${k}')" style="width:18px;height:18px;border-radius:50%;border:${cur === k ? '2px solid #fff' : '1px solid #2A2F3F'};background:${c};padding:0;cursor:pointer"></button>`).join('');
   return `<span style="display:inline-flex;gap:5px;align-items:center;flex-wrap:wrap"><small class="empty">علامة:</small>${btns}<button type="button" class="ghost" onclick="setTag('${esc(sym)}','')">بدون</button></span>`;
 }
+// سجل التغييرات: يسجل تعديل التقييم والهدف والقطاع والعلامة للتتبع فقط، ولا يؤثر في الحسابات
+const TARGET_FIELD_NAMES = { buy: 'سعر الشراء', sell: 'سعر البيع', stop: 'وقف الخسارة', target: 'السعر المستهدف', intrinsic: 'القيمة الجوهرية', safety: 'هامش الأمان %' };
+function logChange(sym, field, from, to) {
+  const a = from === undefined || from === null ? '' : String(from);
+  const b = to === undefined || to === null ? '' : String(to);
+  if (a === b) return;
+  state.changelog = [...(state.changelog || []), { sym, field, from: a, to: b, at: new Date().toISOString() }].slice(-300);
+}
 function setTag(sym, k) {
   state.meta = state.meta || {};
+  logChange(sym, 'العلامة', metaOf(sym).tag, k || '');
   state.meta[sym] = { ...metaOf(sym), tag: k || undefined };
   save();
   render();
@@ -1456,6 +1516,7 @@ function setMaxWeight(value) {
 // ----- التقييم: القيمة الجوهرية وهامش الأمان والقطاع وسبب المراقبة -----
 function saveValuation(sym, form) {
   const num_ = x => (x.value === '' ? null : +x.value);
+  const before = { ...(state.targets[sym] || {}) };
   const tg = state.targets[sym] = state.targets[sym] || {};
   for (const [k, el] of [['buy', form.buy], ['sell', form.sell], ['stop', form.stop], ['target', form.elements.target], ['intrinsic', form.intrinsic]]) {
     const x = num_(el);
@@ -1463,8 +1524,10 @@ function saveValuation(sym, form) {
   }
   const safety = num_(form.safety);
   if (safety !== null) tg.safety = safety; else delete tg.safety;
+  for (const k of Object.keys(TARGET_FIELD_NAMES)) logChange(sym, TARGET_FIELD_NAMES[k], before[k], tg[k]);
   if (!Object.keys(tg).length) delete state.targets[sym];
   state.meta = state.meta || {};
+  logChange(sym, 'القطاع', metaOf(sym).sector, form.sector.value.trim());
   state.meta[sym] = { ...metaOf(sym), sector: form.sector.value.trim(), reason: form.reason.value.trim(), updated: today() };
   save();
   render();
@@ -1536,6 +1599,7 @@ const openHoldings = c => c.holdings.filter(h => h.qty > 0 && h.cost > 0);
 // ----- توزيع المحفظة حسب القطاع (بالتكلفة) مع إمكانية تعديل قطاع كل شركة -----
 function setSector(sym, value) {
   state.meta = state.meta || {};
+  logChange(sym, 'القطاع', metaOf(sym).sector, value.trim());
   state.meta[sym] = { ...metaOf(sym), sector: value.trim() || undefined };
   save();
   render();
@@ -1941,10 +2005,188 @@ function importFinCsv(file) {
   reader.readAsText(file, 'utf-8');
 }
 
+/* ----- سجل التغييرات ----- */
+function renderChangelog() {
+  const log = (state.changelog || []).slice().reverse();
+  if (!log.length) { $('changelog').innerHTML = '<p class="empty">لا توجد تغييرات مسجلة بعد. تُسجَّل هنا تعديلات التقييم والهدف والقطاع والعلامة.</p>'; return; }
+  $('changelog').innerHTML = `<div class="wrap"><table class="mini"><tr><th>التاريخ والوقت</th><th>الشركة</th><th>البند</th><th>من</th><th>إلى</th></tr>
+    ${log.slice(0, 150).map(e => `<tr><td>${esc(new Date(e.at).toLocaleString('ar-SA', { timeZone: 'Asia/Riyadh' }))}</td><td>${esc(e.sym)} ${esc(metaOf(e.sym).name || '')}</td><td>${esc(e.field)}</td><td>${esc(e.from || '—')}</td><td>${esc(e.to || '—')}</td></tr>`).join('')}
+    </table></div>
+    <small class="empty">آخر ${Math.min(150, log.length)} من ${log.length} تغيير. يُحفظ السجل مع النسخة الاحتياطية.</small>
+    <div class="periods" style="margin-top:6px"><button class="ghost" onclick="clearChangelog()">مسح السجل</button></div>`;
+}
+function clearChangelog() {
+  if (!confirm('سيُمسح سجل التغييرات. البيانات نفسها لا تتأثر. متابعة؟')) return;
+  state.changelog = [];
+  save(); render();
+}
+
+/* ----- مقارنة شركتين ----- */
+function cmpSymbols(c) {
+  return [...new Set([...c.holdings.map(h => h.symbol), ...Object.keys(state.financials || {}), ...state.watchlist])].sort();
+}
+function cmpData(sym, c, v, label) {
+  const h = c.holdings.find(x => x.symbol === sym);
+  const PEG = ENGINE.USD_SAR_PEG;
+  const y = annualYears(sym).slice(-1)[0];
+  const f = (stmt, item) => (y ? fv(sym, y, stmt, item) : null);
+  const bY = y ? buffettYear(sym, y) : null;
+  const bt = buffettTests(sym);
+  const tg = state.targets[sym] || {};
+  const n0 = x => (x === null || x === undefined ? '—' : num(x));
+  const pct = x => (x === null || x === undefined || !isFinite(x) ? '—' : signed(x, 2) + '%');
+  const money = x => (x === null || x === undefined ? '—' : num(v(x)));
+  return [
+    ['القطاع', sectorOf(sym)],
+    ['السعر الحالي', h && h.price !== null ? num(h.price) : '—'],
+    ['الكمية', h ? num(h.qty, 0) : '—'],
+    [`التكلفة (${label})`, h ? money(costSAROf(h)) : '—'],
+    [`القيمة الحالية (${label})`, h && h.value !== null ? money(h.value * (h.currency === 'USD' ? PEG : 1)) : '—'],
+    ['نسبة الربح غير المحقق', h ? pct(h.pnlPct) : '—'],
+    ['الإجمالي مع التوزيعات', h ? pct(h.totalPct) : '—'],
+    ['الوزن في المحفظة', h && h.weight !== null ? num(h.weight, 1) + '%' : '—'],
+    ['عائد التوزيع 12 شهراً', h && h.cost > 0 ? pct(divLast12(sym) / h.cost * 100) : '—'],
+    ['آخر سنة مالية', y || '—'],
+    ['الإيرادات (مليون)', n0(f('income', 'rev'))],
+    ['صافي الربح (مليون)', n0(f('income', 'net'))],
+    ['ربحية السهم', n0(f('income', 'eps'))],
+    ['صافي هامش الربح', bY && bY.nm !== null ? num(bY.nm, 1) + '%' : '—'],
+    ['الدين إلى حقوق المساهمين', bY && bY.de !== null ? num(bY.de, 2) : '—'],
+    ['قواعد بافيت', !bt ? '—' : bt.excluded ? 'غير منطبق' : `${bt.verdict} (${bt.score} من ${bt.total})`],
+    ['سعر الشراء المناسب', n0(tg.buy)],
+    ['السعر المستهدف', n0(tg.target)],
+    ['وقف الخسارة', n0(tg.stop)],
+  ];
+}
+function setCmp(slot, sym) { ui['cmp' + slot] = sym; saveUi(); render(); }
+function renderCompare(c, v, label) {
+  const syms = cmpSymbols(c);
+  if (syms.length < 2) { $('compare').innerHTML = '<p class="empty">أضف شركتين على الأقل لتقارن بينهما.</p>'; $('cmpA').innerHTML = ''; $('cmpB').innerHTML = ''; return; }
+  const a = syms.includes(ui.cmpA) ? ui.cmpA : syms[0];
+  const b = syms.includes(ui.cmpB) && ui.cmpB !== a ? ui.cmpB : syms.find(x => x !== a);
+  const opts = sel => syms.map(x => `<option value="${esc(x)}" ${x === sel ? 'selected' : ''}>${esc(x)} ${esc(metaOf(x).name || '')}</option>`).join('');
+  $('cmpA').innerHTML = opts(a); $('cmpA').onchange = e => setCmp('A', e.target.value);
+  $('cmpB').innerHTML = opts(b); $('cmpB').onchange = e => setCmp('B', e.target.value);
+  const da = cmpData(a, c, v, label), db = cmpData(b, c, v, label);
+  $('compare').innerHTML = `<table class="mini"><tr><th>البند</th><th>${esc(a)} ${esc(metaOf(a).name || '')}</th><th>${esc(b)} ${esc(metaOf(b).name || '')}</th></tr>
+    ${da.map((row, i) => `<tr><td>${esc(row[0])}</td><td>${esc(row[1])}</td><td>${esc(db[i][1])}</td></tr>`).join('')}
+    </table>`;
+}
+
+/* ----- تفضيلات العرض: وضع فاتح، وكثافة، وترتيب الأقسام (تُحفظ على هذا الجهاز فقط) ----- */
+const UI_KEY = 'portfolio_ui_v1';
+let ui = (() => { try { return JSON.parse(localStorage.getItem(UI_KEY)) || {}; } catch (_) { return {}; } })();
+function saveUi() { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch (_) { /* التخزين غير متاح: تبقى التفضيلات لهذه الجلسة فقط */ } }
+function applyBlockOrder() {
+  const sec = document.querySelector('section[data-sec="summary"]');
+  if (!sec || !Array.isArray(ui.order)) return;
+  for (const id of ui.order) {
+    const el = sec.querySelector(`:scope > [data-block="${id}"]`);
+    if (el) sec.appendChild(el);
+  }
+}
+function bindBlockDrag() {
+  const sec = document.querySelector('section[data-sec="summary"]');
+  let dragEl = null;
+  sec.querySelectorAll(':scope > [data-block]').forEach(el => {
+    // مقبض السحب (⠿) داخل عنوان القسم، والقسم نفسه هدف للإفلات
+    const h = el.querySelector('h3');
+    if (h && !h.querySelector('.grip')) {
+      const g = document.createElement('span');
+      g.className = 'grip';
+      g.textContent = '⠿';
+      g.title = 'اسحب لتغيير ترتيب القسم';
+      g.draggable = true;
+      h.prepend(g);
+      g.addEventListener('dragstart', e => {
+        dragEl = el;
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', el.dataset.block); } catch (_) { /* متصفح لا يدعم البيانات: السحب يبقى يعمل */ }
+        e.dataTransfer.setDragImage(el, 20, 20);
+        el.style.opacity = '.5';
+      });
+      g.addEventListener('dragend', () => { el.style.opacity = ''; dragEl = null; });
+    }
+    el.addEventListener('dragover', e => { if (dragEl && dragEl !== el) e.preventDefault(); });
+    el.addEventListener('drop', e => {
+      e.preventDefault();
+      if (!dragEl || dragEl === el) return;
+      const after = dragEl.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING;
+      sec.insertBefore(dragEl, after ? el.nextSibling : el);
+      ui.order = [...sec.querySelectorAll(':scope > [data-block]')].map(x => x.dataset.block);
+      saveUi();
+    });
+  });
+}
+function applyUi() {
+  document.body.classList.toggle('light', ui.theme === 'light');
+  document.body.classList.toggle('comfy', ui.density === 'comfy');
+  $('theme').textContent = ui.theme === 'light' ? 'الوضع الداكن' : 'الوضع الفاتح';
+  $('dens').textContent = ui.density === 'comfy' ? 'عرض مضغوط' : 'عرض مريح';
+  $('lockbtn').textContent = pinRec() && cryptoOk() ? 'إزالة القفل' : 'قفل بالرقم السري';
+  applyBlockOrder();
+}
+
+/* ----- القفل بالرقم السري: قفل للواجهة فقط. الرقم يُحفظ مع تجزئة لا كنص، ولا يدخل النسخ الاحتياطية ----- */
+const PIN_KEY = 'portfolio_pin_v1';
+const cryptoOk = () => !!(window.crypto && window.crypto.subtle);
+function pinRec() { try { return JSON.parse(localStorage.getItem(PIN_KEY)) || null; } catch (_) { return null; } }
+async function pinHash(salt, pin) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + pin));
+  return [...new Uint8Array(d)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+function showLock() {
+  $('lock').hidden = false;
+  $('pinIn').value = '';
+  setTimeout(() => $('pinIn').focus(), 0);
+}
+function hideLock() { $('lock').hidden = true; $('lockErr').textContent = ''; }
+async function togglePin() {
+  if (!cryptoOk()) { alert('هذا المتصفح لا يدعم القفل في هذا العنوان. جرّب عبر رابط https.'); return; }
+  const rec = pinRec();
+  if (rec) {
+    const pin = prompt('أدخل الرقم السري الحالي لإزالة القفل:');
+    if (pin === null) return;
+    if ((await pinHash(rec.salt, pin)) !== rec.hash) { alert('الرقم السري غير صحيح'); return; }
+    localStorage.removeItem(PIN_KEY);
+    applyUi();
+    alert('تمت إزالة القفل. بياناتك لم تتغير.');
+    return;
+  }
+  const a = prompt('أدخل رقماً سرياً من 4 إلى 8 أرقام:');
+  if (a === null) return;
+  if (!/^\d{4,8}$/.test(a)) { alert('الرقم السري يجب أن يكون من 4 إلى 8 أرقام'); return; }
+  const b = prompt('أعد إدخال الرقم السري:');
+  if (b !== a) { alert('الرقمان غير متطابقين'); return; }
+  const salt = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem(PIN_KEY, JSON.stringify({ salt, hash: await pinHash(salt, a) }));
+  applyUi();
+  alert('تم تفعيل القفل. سيُطلب الرقم عند فتح الموقع من هذا المتصفح.');
+}
+async function unlockSubmit(e) {
+  e.preventDefault();
+  const rec = pinRec();
+  if (!rec) { hideLock(); return; }
+  if ((await pinHash(rec.salt, $('pinIn').value)) === rec.hash) { hideLock(); applyUi(); }
+  else { $('lockErr').textContent = 'الرقم السري غير صحيح'; $('pinIn').value = ''; $('pinIn').focus(); }
+}
+function forgetPin() {
+  if (!confirm('سيُزال القفل فقط، وتبقى بياناتك كما هي. متابعة؟')) return;
+  localStorage.removeItem(PIN_KEY);
+  hideLock(); applyUi();
+}
+
 /* ----- الأحداث ----- */
 function bind() {
   document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { view = b.dataset.view; render(); });
   $('tx-cancel').onclick = cancelEdit;
+  $('theme').onclick = () => { ui.theme = ui.theme === 'light' ? 'dark' : 'light'; saveUi(); applyUi(); };
+  $('dens').onclick = () => { ui.density = ui.density === 'comfy' ? 'compact' : 'comfy'; saveUi(); applyUi(); };
+  $('resetOrder').onclick = () => { delete ui.order; saveUi(); location.reload(); };
+  $('lockbtn').onclick = togglePin;
+  $('lockform').onsubmit = unlockSubmit;
+  $('lockForget').onclick = forgetPin;
+  bindBlockDrag();
   $('fincsv').onchange = e => { importFinCsv(e.target.files[0]); e.target.value = ''; };
   $('cur').onclick = () => { currency = currency === 'SAR' ? 'USD' : 'SAR'; render(); };
   $('meth').onchange = e => { method = e.target.value; render(); };
@@ -1998,7 +2240,7 @@ function bind() {
         txs: d.txs, snapshots: Array.isArray(d.snapshots) ? d.snapshots : [],
         targets: d.targets || {}, watchlist: d.watchlist || [], notes: d.notes || {},
         financials: d.financials || {}, meta: d.meta || {}, forecasts: d.forecasts || {},
-        claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}, finLog: d.finLog || []
+        claims: d.claims || {}, insights: d.insights || {}, settings: d.settings || {}, models: d.models || {}, finLog: d.finLog || [], changelog: d.changelog || []
       };
       save(); render();
     } catch (_) { alert('ملف غير صالح'); }
@@ -2649,7 +2891,8 @@ function render() {
   if (view === 'assets') renderAssets(c, v, label);
   if (view === 'txs') renderTxs(v, label);
   if (view === 'snaps') renderSnaps(v, label);
-  if (view === 'analysis') renderAnalysis(c, v, label);
+  if (view === 'analysis') { renderAnalysis(c, v, label); renderChangelog(); }
+  if (view === 'compare') renderCompare(c, v, label);
   if (view === 'detail') renderDetail(c, v, label);
   if (view === 'entry') renderEntry();
   if (view === 'models') renderModels();
@@ -2980,11 +3223,17 @@ const row = (h, v) => `<div class="line"><span><b>${esc(h.symbol)}</b> ${esc(h.n
 
 const TYPE_LABEL = { stock: 'سهم سعودي', us_stock: 'سهم أمريكي', fund: 'صندوق', sukuk: 'صكوك', crypto: 'عملة رقمية', cash: 'نقد', other: 'أخرى' };
 
+let assetQuery = '';
+function filterAssets(q) { assetQuery = q || ''; render(); }
 function renderAssets(c, v, label) {
-  if (!c.holdings.length) { $('assets').innerHTML = '<tr><td class="empty">لا توجد أصول. أضف عملية شراء من تبويب الصفقات.</td></tr>'; return; }
+  if (!c.holdings.length) { $('assets').innerHTML = '<tr><td class="empty">لا توجد أصول. أضف عملية شراء من تبويب الصفقات.</td></tr>'; $('assetCount').textContent = ''; return; }
+  const q = assetQuery.trim().toLowerCase();
+  const list = q ? c.holdings.filter(h => (h.name || '').toLowerCase().includes(q) || h.symbol.toLowerCase().includes(q)) : c.holdings;
+  $('assetCount').textContent = q ? `${list.length} من ${c.holdings.length}` : `${c.holdings.length} أصل`;
   const pctCell = p => p === null ? '—' : `<span class="${cls(p)}">${signed(p, 2)}%</span>`;
   $('assets').innerHTML = `<tr><th>الأصل</th><th>النوع</th><th>الكمية</th><th>نسبة الربح</th><th>عائد التوزيع 12 شهراً (على التكلفة)</th><th>الإجمالي</th><th>إجمالي التكلفة (${label})</th><th>متوسط التكلفة للسهم</th><th>السعر الحالي</th><th>القيمة الحالية (${label})</th><th>الوزن في المحفظة</th></tr>` +
-    c.holdings.map(h => `<tr onclick="openAsset('${h.symbol}')" style="cursor:pointer">
+    (list.length ? '' : '<tr><td class="empty" colspan="11">لا توجد شركة تطابق البحث</td></tr>') +
+    list.map(h => `<tr onclick="openAsset('${h.symbol}')" style="cursor:pointer">
       <td><b>${tagDot(h.symbol)}${esc(h.name)}</b><br><small>${esc(h.symbol)}</small></td>
       <td>${esc(TYPE_LABEL[h.type] || h.type)}</td>
       <td>${num(h.qty, 0)}</td>
@@ -3145,6 +3394,8 @@ loadCachedPrices();
 loadHist();
 buildHistoricalPrices();
 bind();
+applyUi();
+if (pinRec() && cryptoOk()) showLock();
 render();
 refreshPrices();
 refreshHistory().then(() => render());
