@@ -184,9 +184,9 @@ main section>.card{margin-bottom:8px}
     <div class="card"><h3>أداء المحفظة</h3><div id="perf"></div></div>
     <div class="card"><h3>أداء الأسهم اليوم</h3><div id="dayx"></div></div>
     <div class="grid2">
-      <div class="card"><h3>توزيع الشركات</h3><div id="pie"></div></div>
+      <div class="card"><h3>توزيع الشركات (بالتكلفة)</h3><div id="pie"></div></div>
       <div class="card"><h3>التوزيع حسب النوع</h3><div class="alloc" id="alloc"></div>
-        <h3 style="margin-top:18px">التوزيع حسب القطاع</h3><div id="sectors"></div></div>
+        <h3 style="margin-top:18px">التوزيع حسب القطاع (بالتكلفة)</h3><div id="sectors"></div></div>
     </div>
     <div class="grid3">
       <div class="card"><h3>أعلى الأرباح غير المحققة</h3><div id="best"></div></div>
@@ -1525,16 +1525,34 @@ function renderAlerts(c) {
     ${list.length ? list.map(x => `<div class="line"><span>${esc(x)}</span></div>`).join('') : '<p class="empty">لا توجد تنبيهات الآن</p>'}`;
 }
 
-// ----- توزيع المحفظة حسب القطاع -----
+// ----- التوزيع بالتكلفة (ريال) للمراكز المفتوحة -----
+const costSAROf = h => h.cost * (h.currency === 'USD' ? ENGINE.USD_SAR_PEG : 1);
+const openHoldings = c => c.holdings.filter(h => h.qty > 0 && h.cost > 0);
+
+// ----- توزيع المحفظة حسب القطاع (بالتكلفة) مع إمكانية تعديل قطاع كل شركة -----
+function setSector(sym, value) {
+  state.meta = state.meta || {};
+  state.meta[sym] = { ...metaOf(sym), sector: value.trim() || undefined };
+  save();
+  render();
+}
 function renderSectors(c) {
+  const holdings = openHoldings(c);
   const bySector = {};
-  c.holdings.forEach(h => {
-    if (h.weight === null || h.weight <= 0) return;
+  holdings.forEach(h => {
     const s = sectorOf(h.symbol);
-    bySector[s] = (bySector[s] || 0) + h.weight;
+    bySector[s] = (bySector[s] || 0) + costSAROf(h);
   });
   const items = Object.entries(bySector).map(([label, w]) => ({ label, w }));
-  $('sectors').innerHTML = items.length ? pieSvg(items) : '<p class="empty">لا توزيع بعد</p>';
+  const known = [...new Set(Object.values(state.meta || {}).map(m => m.sector).filter(Boolean))];
+  const editor = holdings.map(h => `
+    <div class="line"><span>${esc(h.name)} <small class="empty">${esc(h.symbol)}</small></span>
+      <input value="${esc(metaOf(h.symbol).sector || '')}" list="sectorList" placeholder="غير محدد" style="width:140px"
+        onchange="setSector('${esc(h.symbol)}', this.value)"></div>`).join('');
+  $('sectors').innerHTML = (items.length ? pieSvg(items) : '<p class="empty">لا توزيع بعد</p>')
+    + `<details open style="margin-top:12px"><summary class="empty">تعديل قطاع كل شركة</summary>
+      <datalist id="sectorList">${known.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
+      ${editor || '<p class="empty">لا توجد مراكز مفتوحة</p>'}</details>`;
 }
 
 // ----- أدوات مشتركة للنماذج: المدخلات تُحفظ لكل شركة في state.models -----
@@ -2626,8 +2644,8 @@ function renderSummary(c, v, label) {
     ? tt.map(([t, val]) => `<span>${esc(TYPE_LABEL[t] || t)}</span><b>${num(c.valueSAR ? val / c.valueSAR * 100 : 0, 1)}%</b>`).join('')
     : '<p class="empty">لا توزيع بعد</p>';
 
-  $('pie').innerHTML = pieSvg(c.holdings.filter(h => h.value !== null && h.weight > 0)
-    .map(h => ({ label: `${h.symbol} ${h.name}`, w: h.weight })));
+  $('pie').innerHTML = pieSvg(openHoldings(c)
+    .map(h => ({ label: `${h.symbol} ${h.name}`, w: costSAROf(h) })));
   renderPerf(v, label);
   renderSectors(c);
   renderAlerts(c);
