@@ -113,6 +113,8 @@ main section>.card{margin-bottom:8px}
 .fc-cmp{margin-top:8px}
 .fc-cmp summary{cursor:pointer;color:var(--mute);font-size:12px;padding:4px 0}
 .mini th,.mini td{padding:3px 6px;font-size:12px}
+.mini input{background:transparent;border:1px solid #2A2F3F;color:inherit;border-radius:6px;padding:2px 4px;font:inherit;font-size:12px}
+.mini input.ov{border-color:#F5B700;color:#F5B700}
 .fin-row{align-items:center;padding:3px 0}
 .fin-val{display:flex;gap:8px;align-items:center;justify-content:flex-start}
 .fin-val b{font-family:"IBM Plex Mono",monospace;font-weight:500;direction:ltr}
@@ -2313,24 +2315,34 @@ function altmanZ(sym, M, mk) {
   return { Z, zone, X };
 }
 
-// قواعد بافيت الثماني (معايير السوق السعودي). كل قاعدة تُقارن بمتوسط آخر 3 سنوات متاحة
+// قواعد بافيت الثماني (معايير السوق السعودي). كل قاعدة تُقارن بمتوسط آخر 3 سنوات متاحة.
+// المعايير قابلة للتعديل من الواجهة (تُحفظ في state.settings.buffett)، والأرقام المعدّلة تُحفظ في state.models[sym].bOv
+// ولا تمس القوائم المالية الأصلية أبداً.
 const BUFFETT_SECTOR_EXCLUDED = /بنوك|مصارف|تأمين|ريت/;
 const BUFFETT_RULES = [
-  { k: 'gm', name: 'هامش الربح الإجمالي (%)', core: false, rule: '35% فأكثر', ok: v => v >= 35 },
-  { k: 'nm', name: 'صافي هامش الربح (%)', core: true, rule: '15% فأكثر', ok: v => v >= 15 },
-  { k: 'de', name: 'الدين إلى حقوق المساهمين', core: false, rule: 'أقل من 1.0', ok: v => v < 1 },
-  { k: 'int', name: 'تكاليف التمويل ÷ دخل التشغيل (%)', core: false, rule: 'أقل من 20%', ok: v => v < 20 },
-  { k: 'pay', name: 'سنوات سداد الديون من صافي الربح', core: true, rule: '5 سنوات أو أقل', ok: v => v <= 5 },
-  { k: 'cap', name: 'النفقات الرأسمالية ÷ صافي الربح (%)', core: false, rule: 'أقل من 35%', ok: v => v < 35 },
-  { k: 'sga', name: 'المصاريف البيعية والإدارية ÷ إجمالي الربح (%)', core: true, rule: 'أقل من 35%', ok: v => v < 35 },
+  { k: 'gm', name: 'هامش الربح الإجمالي (%)', core: false, op: 'ge', th: 35, unit: '%' },
+  { k: 'nm', name: 'صافي هامش الربح (%)', core: true, op: 'ge', th: 15, unit: '%' },
+  { k: 'de', name: 'الدين إلى حقوق المساهمين', core: false, op: 'lt', th: 1, unit: '' },
+  { k: 'int', name: 'تكاليف التمويل ÷ دخل التشغيل (%)', core: false, op: 'lt', th: 20, unit: '%' },
+  { k: 'pay', name: 'سنوات سداد الديون من صافي الربح', core: true, op: 'le', th: 5, unit: 'سنة' },
+  { k: 'cap', name: 'النفقات الرأسمالية ÷ صافي الربح (%)', core: false, op: 'lt', th: 35, unit: '%' },
+  { k: 'sga', name: 'المصاريف البيعية والإدارية ÷ إجمالي الربح (%)', core: true, op: 'lt', th: 35, unit: '%' },
 ];
+const BUFFETT_OP = { ge: (v, t) => v >= t, lt: (v, t) => v < t, le: (v, t) => v <= t };
+const BUFFETT_OP_TEXT = { ge: '≥', lt: '<', le: '≤' };
+function bThr(r) {
+  const o = (state.settings && state.settings.buffett) || {};
+  return typeof o[r.k] === 'number' ? o[r.k] : r.th;
+}
+const bPass = (r, v) => BUFFETT_OP[r.op](v, bThr(r));
+const bOvOf = (sym, y) => (modelsOf(sym).bOv || {})[y] || {};
 
 function buffettYear(sym, y) {
   const f = (stmt, item) => fv(sym, y, stmt, item);
   const pct = (a, b) => (a !== null && b ? (a / b) * 100 : null);
   const rev = f('income', 'rev'), net = f('income', 'net'), debt = f('balance', 'debt');
   const eq = f('balance', 'equity'), liab = f('balance', 'liab'), capex = f('cash', 'capex');
-  return {
+  const calc = {
     gm: pct(f('income', 'gross'), rev),
     nm: pct(net, rev),
     de: liab !== null && eq ? liab / eq : null,
@@ -2339,6 +2351,7 @@ function buffettYear(sym, y) {
     cap: capex !== null && net > 0 ? (Math.abs(capex) / net) * 100 : null,
     sga: pct(f('income', 'sga'), f('income', 'gross')),
   };
+  return { ...calc, ...bOvOf(sym, y) };
 }
 
 function buffettTests(sym) {
@@ -2348,23 +2361,53 @@ function buffettTests(sym) {
   const per = years.map(y => buffettYear(sym, y));
   const rows = BUFFETT_RULES.map(r => {
     const vals = per.map(x => x[r.k]);
-    const known = vals.filter(v => v !== null);
+    const known = vals.filter(v => v !== null && v !== undefined);
     const avg = known.length ? known.reduce((a, b) => a + b, 0) / known.length : null;
-    return { ...r, vals, avg, ok: avg === null ? null : r.ok(avg) };
+    return { ...r, vals, avg, ok: avg === null ? null : bPass(r, avg) };
   });
   // نمو ربحية السهم: زيادة في كل سنة من آخر 5 سنوات (4 مقارنات متتالية)
   const epsYears = annualYears(sym).slice(-5);
   const eps = epsYears.map(y => fv(sym, y, 'income', 'eps'));
   const pairs = eps.slice(1).map((e, i) => (e !== null && eps[i] !== null ? e > eps[i] : null));
   const epsRow = {
-    k: 'eps', name: 'نمو ربحية السهم (زيادة في كل سنة من آخر 5)', core: false, rule: 'زيادة في 4 سنوات متتالية',
-    vals: [], avg: null,
+    k: 'eps', name: 'نمو ربحية السهم (زيادة في كل سنة من آخر 5)', core: false, op: null, th: null, unit: '', vals: [], avg: null,
     ok: epsYears.length < 5 || pairs.some(p => p === null) ? null : pairs.every(Boolean),
   };
   const all = [...rows, epsRow];
   const core = all.filter(r => r.core);
   const verdict = core.some(r => r.ok === null) ? 'غير مكتمل' : core.every(r => r.ok) ? 'اجتاز القواعد الأساسية الثلاث' : 'لم يجتز القواعد الأساسية';
   return { all, years, score: all.filter(r => r.ok === true).length, total: all.filter(r => r.ok !== null).length, verdict };
+}
+
+// تعديل الأرقام والمعايير: للتسهيل فقط، ولا يغيّر القوائم المالية الأصلية
+function setBuffettVal(sym, y, k, raw) {
+  state.models = state.models || {};
+  const m = state.models[sym] = { ...(state.models[sym] || {}) };
+  const ov = { ...(m.bOv || {}) };
+  const yy = { ...(ov[y] || {}) };
+  if (raw === '' || Number.isNaN(Number(raw))) delete yy[k]; else yy[k] = Number(raw);
+  if (Object.keys(yy).length) ov[y] = yy; else delete ov[y];
+  m.bOv = ov;
+  save();
+  render();
+}
+function resetBuffettVals(sym) {
+  if (state.models && state.models[sym]) delete state.models[sym].bOv;
+  save();
+  render();
+}
+function setBuffettRule(k, raw) {
+  state.settings = state.settings || {};
+  const b = { ...(state.settings.buffett || {}) };
+  if (raw === '' || Number.isNaN(Number(raw))) delete b[k]; else b[k] = Number(raw);
+  state.settings.buffett = b;
+  save();
+  render();
+}
+function resetBuffettRules() {
+  if (state.settings) delete state.settings.buffett;
+  save();
+  render();
 }
 
 function mdlCard(title, explain, body) {
@@ -2556,15 +2599,28 @@ function renderModels() {
      </div>`);
 
   const bt = buffettTests(sym);
-  const fmtB = (v, r) => v === null ? '—' : r.k === 'de' ? N(v, 2) : r.k === 'pay' ? N(v, 1) : N(v, 1) + '%';
+  const fmtB = (v, r) => v === null || v === undefined ? '—' : r.k === 'de' ? N(v, 2) : r.k === 'pay' ? N(v, 1) : N(v, 1) + '%';
   const buffetBody = !bt ? '<small class="empty">تحتاج قوائم سنوية لكل سنة لتطبيق القواعد.</small>'
     : bt.excluded ? '<small class="warn">القواعد لا تنطبق على البنوك وشركات التأمين وصناديق الريت، لأن هيكل ديونها مختلف.</small>'
     : `<div class="line"><span>الحكم</span><b>${bt.verdict}</b></div>
        <div class="line"><span>المجموع</span><b>${bt.score} من ${bt.total} متاح</b></div>
        <div class="wrap"><table class="mini"><tr><th>القاعدة</th>${bt.years.map(y => `<th>${y}</th>`).join('')}<th>المتوسط</th><th>المعيار</th><th>النتيجة</th></tr>
-       ${bt.all.map(r => `<tr><td>${r.core ? '<b>' + r.name + '</b>' : r.name}</td>${bt.years.map((_, i) => `<td>${r.vals.length ? fmtB(r.vals[i], r) : '—'}</td>`).join('')}<td>${r.avg === null ? '—' : fmtB(r.avg, r)}</td><td>${r.rule}</td><td>${r.ok === null ? '<span class="empty">غير متاح</span>' : r.ok ? '<span class="pos">مطابق</span>' : '<span class="neg">غير مطابق</span>'}</td></tr>`).join('')}
+       ${bt.all.map(r => {
+         const cells = r.vals.length
+           ? bt.years.map((y, i) => {
+               const ov = bOvOf(sym, y)[r.k] !== undefined;
+               const v = r.vals[i];
+               return `<td><input type="number" step="any" class="${ov ? 'ov' : ''}" title="${ov ? 'رقم معدّل يدوياً (القوائم الأصلية لم تتغير)' : 'محسوب من القوائم'}" value="${v === null || v === undefined ? '' : Number(v.toFixed(2))}" placeholder="—" style="width:70px" onchange="setBuffettVal('${sym}','${y}','${r.k}',this.value)"></td>`;
+             }).join('')
+           : bt.years.map(() => '<td>—</td>').join('');
+         const crit = r.op
+           ? `${BUFFETT_OP_TEXT[r.op]} <input type="number" step="any" value="${bThr(r)}" style="width:64px" onchange="setBuffettRule('${r.k}',this.value)"> ${r.unit}`
+           : 'زيادة في 4 سنوات متتالية';
+         return `<tr><td>${r.core ? '<b>' + r.name + '</b>' : r.name}</td>${cells}<td>${r.avg === null ? '—' : fmtB(r.avg, r)}</td><td>${crit}</td><td>${r.ok === null ? '<span class="empty">غير متاح</span>' : r.ok ? '<span class="pos">مطابق</span>' : '<span class="neg">غير مطابق</span>'}</td></tr>`;
+       }).join('')}
        </table></div>
-       <small class="empty">الأسطر العريضة هي القواعد الأساسية الثلاث. تُقارن القواعد بمتوسط السنوات المتاحة، ونمو السهم يحتاج 5 سنوات. الديون هنا إجمالي المديونية وليست الطويلة الأجل فقط.</small>`;
+       <div class="periods" style="margin-top:8px"><button class="ghost" onclick="resetBuffettVals('${sym}')">إعادة أرقام هذه الشركة للحساب</button><button class="ghost" onclick="resetBuffettRules()">إعادة المعايير الافتراضية</button></div>
+       <small class="empty">الأسطر العريضة هي القواعد الأساسية الثلاث. الأرقام المعدّلة تظهر باللون الأصفر، ويمكن تعديل المعايير مباشرة. هذه التعديلات للتسهيل فقط، ولا تغيّر القوائم المالية الأصلية. تُقارن القواعد بمتوسط السنوات المتاحة، ونمو السهم يحتاج 5 سنوات.</small>`;
   const buffetCard = mdlCard('قواعد بافيت الثماني',
     'ما أفعله: أحسب القواعد الثماني من القوائم السنوية وأقارنها بمعايير السوق السعودي. الفائدة: فحص سريع لاستمرار الربحية وقوة الميزانية. القاعدة الأهم: الشركة التي تجتاز القواعد الأساسية الثلاث (صافي هامش الربح، وسداد الديون، والمصاريف البيعية والإدارية) تدخل قائمة المراقبة. هذا الفحص لا يقرر الشراء، ولا يغني عن معرفة سعر السهم وتقييمه.',
     buffetBody);
