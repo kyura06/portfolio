@@ -159,6 +159,7 @@ main section>.card{margin-bottom:8px}
     <button class="ghost" id="cur">عرض بالدولار</button>
     <button class="ghost" id="rep">تصدير تقرير</button>
     <button class="ghost" id="exp">تصدير نسخة</button>
+    <button class="ghost" id="expcsv">تصدير الصفقات CSV</button>
     <button class="ghost" onclick="$('file').click()">استيراد</button>
     <button class="ghost" onclick="$('fincsv').click()">استيراد بيانات مالية</button>
     <input type="file" id="fincsv" accept=".csv,text/csv" hidden>
@@ -2009,6 +2010,16 @@ function bind() {
     a.download = `portfolio-${today()}.json`;
     a.click();
   };
+  $('expcsv').onclick = () => {
+    const cols = ['date', 'symbol', 'name', 'side', 'qty', 'price', 'amount', 'fee', 'currency', 'ratio'];
+    const sorted = state.txs.slice().sort((a, b) => a.date.localeCompare(b.date));
+    const rows = [cols, ...sorted.map(t => cols.map(c => t[c] ?? ''))];
+    const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `transactions-${today()}.csv`;
+    a.click();
+  };
   $('f_date').value = today();
 }
 
@@ -2610,6 +2621,7 @@ function renderSummary(c, v, label) {
     ['ربح غير محقق', signed(v(unreal)), `${pctText(unrealPct)} من التكلفة الحالية`, cls(unreal)],
     ['ربح محقق', signed(v(realized)), `${pctText(realPct)} من تكلفة ما بِيع`, cls(realized)],
     ['توزيعات مستلمة', num(v(income)), `عائد 12 شهراً ${pctText(yield12)} من التكلفة · تراكمي ${pctText(incomePct)} من المشتريات`],
+    ['دخل متوقع 12 شهراً', num(v(div12SAR)), 'تقدير: توزيعات آخر 12 شهراً للمراكز الحالية، بافتراض تكرارها'],
     ['إجمالي الربح', signed(v(unreal + realized + income)), `${pctText(pctOf(unreal + realized + income, boughtSAR))} من إجمالي المشتريات`, cls(unreal + realized + income)],
   ];
   $('cards').innerHTML = cards.map(([t, val, u, k]) =>
@@ -2794,6 +2806,18 @@ function renderDayPerf(v, label, btns) {
     <p class="empty" style="font-size:12px">الرسم يُسجَّل من تحديثات الأسعار الحية أثناء فتح التطبيق.</p>`;
 }
 
+// أقصى تراجع (%) والتذبذب السنوي (%) من سلسلة العائد المرجّح بالزمن
+function riskOf(points, periodsPerYear) {
+  const idx = points.map(p => p.index).filter(x => x > 0);
+  if (idx.length < 3) return { dd: null, vol: null };
+  let peak = idx[0], dd = 0;
+  for (const x of idx) { if (x > peak) peak = x; dd = Math.min(dd, x / peak - 1); }
+  const rets = idx.slice(1).map((x, i) => x / idx[i] - 1);
+  const mean = rets.reduce((s, r) => s + r, 0) / rets.length;
+  const variance = rets.reduce((s, r) => s + (r - mean) ** 2, 0) / (rets.length - 1);
+  return { dd: dd * 100, vol: Math.sqrt(variance * periodsPerYear) * 100 };
+}
+
 function renderPerf(v, label) {
   const btns = PERF_PERIODS.map(([k, t]) =>
     `<button class="${k === perfPeriod ? '' : 'ghost'}" onclick="setPerfPeriod('${k}')">${t}</button>`).join('');
@@ -2812,12 +2836,15 @@ function renderPerf(v, label) {
   const gain = endP.pnl - (sDate ? startP.pnl : 0);
   const chart = pts.map(p => ({ date: p.date, y: (p.index / startP.index - 1) * 100 }));
   const first = series[0].date;
+  const risk = riskOf(pts, 365 / (perfPeriod === '1W' ? 1 : 7));
   $('perf').innerHTML = `
     <div class="periods">${btns}</div>
     <div class="cards">
       <div class="card"><small>العائد المرجّح بالزمن</small><b class="${cls(twr)}">${twr === null || !isFinite(twr) ? '—' : signed(twr, 2) + '%'}</b><em>أداء المحفظة نفسها، بعيداً عن أثر الشراء والبيع</em></div>
       <div class="card"><small>الربح في الفترة</small><b class="${cls(gain)}">${signed(v(gain))}</b><em>${label}</em></div>
       <div class="card"><small>القيمة الحالية</small><b>${num(v(endP.value))}</b><em>${label}</em></div>
+      <div class="card"><small>أقصى تراجع</small><b class="${cls(risk.dd)}">${risk.dd === null ? '—' : signed(risk.dd, 2) + '%'}</b><em>أكبر هبوط من قمة سابقة في الفترة</em></div>
+      <div class="card"><small>التذبذب السنوي</small><b>${risk.vol === null ? '—' : num(risk.vol, 2) + '%'}</b><em>تقلب العوائد مُسنّى سنوياً، كلما ارتفع زاد الخطر</em></div>
     </div>
     ${pts.length > 1 ? `<div class="chart-wrap">${lineSvg(chart, '%')}</div>` : '<p class="empty">لا تكفي البيانات لرسم هذه الفترة</p>'}
     <p class="empty" style="font-size:12px">العائد التراكمي يبدأ من صفر في بداية الفترة. يُحسب من أول صفقة (${first}) بأسعار الإقفال الأسبوعية.</p>`;
